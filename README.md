@@ -4,10 +4,11 @@ Offline desktop library for research papers. PDFs, tags, reading lists, status t
 per-paper summaries and notes, a built-in PDF reader with page-anchored highlights,
 full-text search, and BibTeX export.
 
-**No network access.** The app contains no networking code (enforced by a test), talks to no
-server, and phones nothing home. Everything is stored in one folder you own.
+**No network access.** The app talks to no server and phones nothing home (enforced by a test: the only
+networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
+you own. The optional AI features run a local model on your own GPU through Ollama.
 
-## Features (v0.5)
+## Features (v0.6)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -40,6 +41,22 @@ server, and phones nothing home. Everything is stored in one folder you own.
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Local AI assistant (optional, off by default)** — *AI* tab / menu *AI*. Runs through Ollama on your GPU;
+  PaperDesk refuses any host but 127.0.0.1. Default models for an 8 GB card: `qwen3:8b` (≈5.2 GB) for
+  generation and `bge-m3` (≈1.2 GB, German + English) for embeddings; `qwen3.5:9b` selectable. Models are
+  swapped, never held together. Context 16k by default (Ollama's 4k default would truncate papers).
+  - *Structured summary*: five facets with page citations `[p. N]`.
+  - *Ask*: question over this paper or the whole collection (retrieval over page-anchored chunks; answers
+    cite `[@key, p. N]`, ready for the synthesis).
+  - *Check claim*: for each selected paper — supports / contradicts / partially / not addressed, with a warrant.
+  - *Self-test questions*: Q/A pairs → one click into the spaced-review queue.
+  - **Provenance check** on every output: each sentence must cite a passage, and the cited passage must
+    actually overlap it. Blue = citation (click → opens the page in the reader), **red** = cited passage does
+    not support the sentence, **yellow** = no source cited. The verdict line counts supported sentences.
+  - Output is always a *draft*: "Insert as draft" puts it into Summary / Notes / Synthesis with a header;
+    nothing is written automatically.
+  - Setup: `run.bat` installs Ollama (winget) if missing; *AI settings → Download models* pulls the two
+    models (internet needed once, through Ollama). *Index for Q&A* embeds papers (automatic on first question).
 - **Semantic highlight facets** (keys 1–5 in the reader; based on Scim's faceted highlights and argumentative
   zoning): *1 Finding/claim* (yellow), *2 Method/data* (green), *3 Concept/definition* (blue),
   *4 Critique/question* (red), *5 Relevant to me/quote* (purple); "Plain" keeps free colours. Facets drive:
@@ -158,6 +175,7 @@ python -m pytest tests -q
 | Reader: facet highlighters | 1 2 3 4 5 (H = plain) |
 | Reader: outline | O |
 | Review due questions | Ctrl+Shift+V |
+| AI panel | Ctrl+J |
 
 ## Research grounding
 
@@ -166,7 +184,7 @@ argument mapping, LLM-reading risks) are documented in the project doc `PaperDes
 
 ## Roadmap
 
-- Local LLM (Ollama / Qwen) for summaries and Q&A over a paper — strictly `localhost`, opt-in.
+- AI: entailment check with the model itself (currently lexical overlap), per-facet re-generation, batch summaries overnight.
 - Smarter PDF metadata (reference-list parsing, two-column layouts).
 - Duplicate finder, PDF renaming rules, per-collection notes.
 
@@ -194,6 +212,13 @@ paperdesk/
   ui/cite_editor.py Markdown editor with @-citation completion + preview
   ui/collection_pane.py synthesis / evidence / claims / matrix / glossary / open questions / memos
   ui/review_dialog.py spaced review of self-test questions
+  ui/ai_panel.py    AI tab + settings dialog (threaded, streaming, provenance colouring)
+  ai/ollama.py      loopback-only Ollama client (the only network code)
+  ai/index.py       chunking + embeddings in SQLite, numpy search
+  ai/tasks.py       summary / ask / claim check / questions
+  ai/verify.py      sentence-level provenance check
+  ai/setup.py       detect/start Ollama, model pulls, VRAM estimate
+  ai/fake.py        offline stand-in (PAPERDESK_FAKE_AI=1, tests)
   core/notes.py     citation resolution, templates, chapter bundle
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py

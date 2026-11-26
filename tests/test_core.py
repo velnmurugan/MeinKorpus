@@ -192,12 +192,47 @@ def test_v05_features(tmp_path: Path):
     db.close()
 
 
+def test_ai_pipeline_offline(tmp_path: Path):
+    from paperdesk.ai import index, tasks, verify
+    from paperdesk.ai.config import AIConfig
+    from paperdesk.ai.fake import FakeClient
+    from paperdesk.ai.ollama import AIError, OllamaClient
+    import pytest
+    with pytest.raises(AIError):
+        OllamaClient("example.com")
+    with pytest.raises(AIError):
+        OllamaClient("10.0.0.5")
+    OllamaClient("127.0.0.1"); OllamaClient("localhost"); OllamaClient("::1")
+    db = Database(tmp_path / "ai.sqlite3")
+    c, cfg = FakeClient(), AIConfig()
+    a = library.add_reference(db, title="Hint Ladders Study", authors="Doe, Jane", year=2022)
+    db.update_paper(a, file_path="a.pdf")
+    db.store_text(a, ["Hint ladders increase persistence by twelve percent. The sample had forty students.", "Limitations include the small sample size."])
+    assert index.ensure_indexed(db, c, [a], cfg.embed_model) == 2 and index.is_indexed(db, a, cfg.embed_model)
+    hits = index.search(db, c, "persistence hint ladders", cfg.embed_model, [a], top_k=1)
+    assert hits and hits[0].page == 0
+    r = tasks.ask(db, c, cfg, "What about persistence?", [a])
+    sents = verify.check(r.text, r.evidence, {a: db.get_paper(a).bibkey})
+    ok, total = verify.summary(sents)
+    assert total == 2 and ok == 1                      # the invented sentence is flagged
+    assert "fff3cd" in verify.to_html(sents)
+    qs = tasks.parse_questions(tasks.suggest_questions(db, c, cfg, db.get_paper(a)).text)
+    assert len(qs) == 2 and qs[0][0].startswith("What")
+    assert "## Finding" in tasks.structured_summary(db, c, cfg, db.get_paper(a)).text
+    cfg.enabled = True; cfg.save(db); assert AIConfig.load(db).enabled
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast
     banned = {"socket", "urllib", "http", "requests", "httpx", "aiohttp", "ssl", "ftplib", "smtplib", "websocket"}
     root = Path(__file__).resolve().parents[1] / "paperdesk"
     for f in root.rglob("*.py"):
+        if f.name == "ollama.py" and f.parent.name == "ai":
+            src = f.read_text(encoding="utf-8")
+            assert "is_loopback" in src and "ALLOWED_HOSTS" in src, "loopback guard missing"
+            continue   # the one sanctioned client, guarded to 127.0.0.1 / localhost
         tree = ast.parse(f.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []

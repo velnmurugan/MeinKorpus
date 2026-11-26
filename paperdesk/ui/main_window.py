@@ -19,6 +19,7 @@ from paperdesk.ui.graph_view import GraphView
 from paperdesk.ui.paper_table import PaperTable
 from paperdesk.ui.pdf_viewer import PdfViewer
 from paperdesk.ui.review_dialog import ReviewDialog
+from paperdesk.ui.ai_panel import AIPanel, AISettingsDialog
 from paperdesk.ui.sidebar import Sidebar
 
 
@@ -37,6 +38,7 @@ class MainWindow(QMainWindow):
         self.viewer = PdfViewer(db)
         self.graph = GraphView(db)
         self.collection = CollectionPane(db)
+        self.ai = AIPanel(db)
 
         self.search = QLineEdit()
         self.search.setObjectName("search")
@@ -79,6 +81,7 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.graph, "Graph")
         self.right.addTab(self.collection, "Collection")
         self.right.setTabEnabled(3, False)
+        self.right.addTab(self.ai, "AI")
         self.right.currentChanged.connect(self._on_right_tab)
 
         split = QSplitter(Qt.Horizontal)
@@ -109,6 +112,11 @@ class MainWindow(QMainWindow):
         self.details.open_collection.connect(self._open_collection)
         self.collection.open_paper.connect(self._jump_to)
         self.collection.data_changed.connect(lambda: self.table.reload())
+        self.ai.insert_summary.connect(lambda t: (self.right.setCurrentWidget(self.details), self.details.tabs.setCurrentIndex(1), self.details.summary.insert_at_cursor(t)))
+        self.ai.insert_notes.connect(lambda t: (self.right.setCurrentWidget(self.details), self.details.tabs.setCurrentIndex(2), self.details.notes.insert_at_cursor(t)))
+        self.ai.insert_synthesis.connect(lambda t: (self.right.setCurrentWidget(self.collection), self.collection.tabs.setCurrentIndex(0), self.collection.notes.edit.insert_at_cursor(t)))
+        self.ai.add_questions.connect(self._add_questions)
+        self.ai.open_page.connect(self._open_page)
         self.viewer.notes_changed.connect(self.details.set_notes_external)
         self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
         self.graph.paper_selected.connect(lambda pid: self.table.select_paper(pid))
@@ -197,6 +205,9 @@ class MainWindow(QMainWindow):
         v.addAction(self.a_find)
         v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
         v.addAction(QAction("Review due questions…", self, triggered=self._review_due, shortcut=QKeySequence("Ctrl+Shift+V")))
+        t = m.addMenu("&AI")
+        t.addAction(QAction("AI settings (local Ollama)…", self, triggered=self.ai.open_settings))
+        t.addAction(QAction("Show AI panel", self, triggered=lambda: self.right.setCurrentWidget(self.ai), shortcut=QKeySequence("Ctrl+J")))
         h = m.addMenu("&Help")
         h.addAction(self.a_about)
         self.addAction(self.a_find)
@@ -373,9 +384,11 @@ class MainWindow(QMainWindow):
             self.collection.load(value)
             self.right.setTabEnabled(3, True)
             self.right.setCurrentWidget(self.collection)
+            self.ai.set_collection(value, self.db.list_info(value)["name"])
         else:
             self.collection.load(None)
             self.right.setTabEnabled(3, False)
+            self.ai.set_collection(None)
             if self.right.currentWidget() is self.collection:
                 self.right.setCurrentWidget(self.details)
 
@@ -385,6 +398,24 @@ class MainWindow(QMainWindow):
         self.sidebar.refresh()
         if self.details.paper:
             self.details.reload_questions()
+
+    def _add_questions(self, pid: int, qs: list):
+        for q, a in qs:
+            self.db.add_question(pid, q, a)
+        if self.details.paper and self.details.paper.id == pid:
+            self.details.reload_questions()
+        self.sidebar.refresh()
+        self._status(f"Added {len(qs)} self-test questions.")
+
+    def _open_page(self, pid: int, page: int):
+        if self.table.select_paper(pid) or True:
+            p = self.db.get_paper(pid)
+            if p and p.file_path:
+                self.details.load(p)
+                self.viewer.load(p)
+                self.right.setCurrentWidget(self.viewer)
+                self.viewer.start_session()
+                self.viewer.go_to(page)
 
     def _open_collection(self, list_id: int):
         self.sidebar._select(("list", list_id))
@@ -410,6 +441,7 @@ class MainWindow(QMainWindow):
     def _on_paper(self, paper: Paper | None):
         self.details.load(paper)
         self.viewer.load(paper)
+        self.ai.set_paper(paper)
         self.graph.set_focus(paper.id if paper else None)
 
     def _jump_to(self, pid: int):
