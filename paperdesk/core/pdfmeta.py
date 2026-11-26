@@ -90,6 +90,15 @@ def extract(path: Path) -> PdfInfo:
     return info
 
 
+def page_texts(path: Path) -> list[str]:
+    """Plain text per page (for offline full-text search and citation detection)."""
+    try:
+        reader = PdfReader(str(path))
+        return [(pg.extract_text() or "") for pg in reader.pages]
+    except Exception:
+        return []
+
+
 # ----------------------------------------------------------------- helpers
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()

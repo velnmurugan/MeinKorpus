@@ -1,16 +1,19 @@
-"""Center table of papers with a model backed by the DB."""
+"""Center table of papers: sortable, drag-to-sidebar, column chooser."""
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
+from PySide6.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QDrag, QFont
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
 
 from paperdesk.core.db import PRIORITY_LABELS, STATUS_LABELS, Database, Paper
 from paperdesk.ui.widgets import TagChipDelegate
 
-COLS = ["", "Title", "Authors", "Year", "Status", "Priority", "Rating", "Tags", "Added"]
-C_DOT, C_TITLE, C_AUTHORS, C_YEAR, C_STATUS, C_PRIO, C_RATING, C_TAGS, C_ADDED = range(9)
+COLS = ["", "Title", "Authors", "Year", "Venue", "Status", "Priority", "Rating", "Tags", "Cited by", "Pages", "Added", "Read"]
+(C_DOT, C_TITLE, C_AUTHORS, C_YEAR, C_VENUE, C_STATUS, C_PRIO, C_RATING, C_TAGS, C_CITED, C_PAGES, C_ADDED, C_READ) = range(13)
+DEFAULT_HIDDEN = {C_VENUE, C_PAGES, C_READ}
 STATUS_COLORS = {"to_read": "#9e9e9e", "reading": "#ff9800", "read": "#4caf50"}
+SORT_ROLE = Qt.UserRole + 5
+ID_ROLE = Qt.UserRole + 6
 
 
 class PaperModel(QAbstractTableModel):
@@ -19,11 +22,13 @@ class PaperModel(QAbstractTableModel):
         self.db = db
         self.papers: list[Paper] = []
         self.tag_colors: dict[str, str] = {}
+        self.cited: dict[int, int] = {}
         self.filter: dict = {}
 
     def reload(self) -> None:
         self.beginResetModel()
         self.tag_colors = {t["name"]: t["color"] for t in self.db.all_tags()}
+        self.cited = self.db.cited_by_counts()
         self.papers = self.db.list_papers(**self.filter)
         self.endResetModel()
 
@@ -41,26 +46,45 @@ class PaperModel(QAbstractTableModel):
     def paper_at(self, row: int) -> Paper:
         return self.papers[row]
 
+    def flags(self, index):
+        return Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled
+
     def data(self, index, role=Qt.DisplayRole):
         p = self.papers[index.row()]
         c = index.column()
+        if role == ID_ROLE:
+            return p.id
         if role == Qt.DisplayRole:
             if c == C_DOT:
-                return "●"
+                return "●" if p.file_path else "○"
             if c == C_TITLE:
                 return p.title
             if c == C_AUTHORS:
-                return p.authors.replace(";", ",")
+                return _short_authors(p.authors)
             if c == C_YEAR:
                 return str(p.year) if p.year else ""
+            if c == C_VENUE:
+                return p.venue
             if c == C_STATUS:
                 return STATUS_LABELS[p.status]
             if c == C_PRIO:
                 return PRIORITY_LABELS.get(p.priority, "")
             if c == C_RATING:
                 return "★" * p.rating
+            if c == C_CITED:
+                n = self.cited.get(p.id, 0)
+                return str(n) if n else ""
+            if c == C_PAGES:
+                return str(p.page_count) if p.page_count else ""
             if c == C_ADDED:
                 return p.added_at[:10]
+            if c == C_READ:
+                return (p.read_at or "")[:10]
+        if role == SORT_ROLE:
+            return {C_DOT: p.status, C_TITLE: p.title.lower(), C_AUTHORS: p.authors.lower(), C_YEAR: p.year or 0,
+                    C_VENUE: p.venue.lower(), C_STATUS: list(STATUS_LABELS).index(p.status), C_PRIO: p.priority,
+                    C_RATING: p.rating, C_TAGS: ", ".join(p.tags).lower(), C_CITED: self.cited.get(p.id, 0),
+                    C_PAGES: p.page_count, C_ADDED: p.added_at, C_READ: p.read_at or ""}[c]
         if role == Qt.UserRole and c == C_TAGS:
             return [(t, self.tag_colors.get(t, "#999")) for t in p.tags]
         if role == Qt.ForegroundRole:
@@ -70,15 +94,39 @@ class PaperModel(QAbstractTableModel):
                 return QColor("#e0a800")
             if c == C_PRIO and p.priority == 3:
                 return QColor("#c62828")
-        if role == Qt.FontRole and c == C_TITLE and p.status == "to_read":
+            if c == C_TITLE and not p.file_path:
+                return QColor("#777")
+        if role == Qt.FontRole and c == C_TITLE:
             f = QFont()
-            f.setBold(True)
+            f.setBold(p.status == "to_read")
+            f.setItalic(not p.file_path)
             return f
-        if role == Qt.ToolTipRole and c == C_TITLE:
-            return f"{p.title}\n{p.authors}\n{p.abstract[:400]}"
-        if role == Qt.TextAlignmentRole and c in (C_YEAR, C_DOT):
+        if role == Qt.ToolTipRole and c in (C_TITLE, C_AUTHORS, C_DOT):
+            pdf = "" if p.file_path else "\n(no PDF attached — right-click → Attach PDF)"
+            return f"{p.title}\n{p.authors}\n{p.venue} {p.year or ''}{pdf}\n\n{p.abstract[:500]}"
+        if role == Qt.TextAlignmentRole and c in (C_YEAR, C_DOT, C_CITED, C_PAGES):
             return Qt.AlignCenter
         return None
+
+    # drag support (ids) for dropping onto sidebar tags/collections
+    def mimeTypes(self):
+        return ["application/x-paperdesk-ids"]
+
+    def mimeData(self, indexes):
+        ids = sorted({self.papers[ix.row()].id for ix in indexes})
+        md = QMimeData()
+        md.setData("application/x-paperdesk-ids", ",".join(map(str, ids)).encode())
+        return md
+
+
+def _short_authors(a: str) -> str:
+    parts = [x.strip() for x in a.split(";") if x.strip()]
+    last = lambda x: x.split(",")[0].strip() if "," in x else (x.split()[-1] if x.split() else x)
+    if not parts:
+        return ""
+    if len(parts) <= 2:
+        return " & ".join(last(x) for x in parts)
+    return f"{last(parts[0])} et al."
 
 
 class PaperTable(QTableView):
@@ -88,31 +136,42 @@ class PaperTable(QTableView):
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
         self.model_ = PaperModel(db)
-        self.setModel(self.model_)
+        self.proxy = QSortFilterProxyModel(self)
+        self.proxy.setSourceModel(self.model_)
+        self.proxy.setSortRole(SORT_ROLE)
+        self.setModel(self.proxy)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setShowGrid(False)
         self.setAlternatingRowColors(True)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(28)
-        self.setSortingEnabled(False)
+        self.setSortingEnabled(True)
+        self.sortByColumn(C_ADDED, Qt.DescendingOrder)
         self.setItemDelegateForColumn(C_TAGS, TagChipDelegate(self))
         hh = self.horizontalHeader()
         hh.setStretchLastSection(False)
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setMinimumSectionSize(22)
-        for c, w in ((C_DOT, 22), (C_AUTHORS, 150), (C_YEAR, 48), (C_STATUS, 66), (C_PRIO, 60), (C_RATING, 62), (C_TAGS, 150), (C_ADDED, 80)):
+        hh.setSectionsMovable(True)
+        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_PRIO, 60),
+                     (C_RATING, 62), (C_TAGS, 150), (C_CITED, 60), (C_PAGES, 48), (C_ADDED, 80), (C_READ, 80)):
             self.setColumnWidth(c, w)
-        self.setColumnHidden(C_ADDED, True)  # toggle via header context menu
+        for c in DEFAULT_HIDDEN:
+            self.setColumnHidden(c, True)
         hh.setContextMenuPolicy(Qt.CustomContextMenu)
         hh.customContextMenuRequested.connect(self._header_menu)
         self.selectionModel().currentRowChanged.connect(self._on_row)
-        self.doubleClicked.connect(lambda ix: self.open_requested.emit(self.model_.paper_at(ix.row())))
+        self.doubleClicked.connect(lambda ix: self.open_requested.emit(self._paper_for(ix)))
+
+    def _paper_for(self, proxy_ix) -> Paper | None:
+        src = self.proxy.mapToSource(proxy_ix)
+        return self.model_.paper_at(src.row()) if src.isValid() else None
 
     def _header_menu(self, pos):
-        from PySide6.QtWidgets import QMenu
-        from PySide6.QtGui import QAction
         m = QMenu(self)
         for c in range(C_AUTHORS, len(COLS)):
             a = QAction(COLS[c], self, checkable=True, checked=not self.isColumnHidden(c))
@@ -124,11 +183,12 @@ class PaperTable(QTableView):
         cur = keep_id if keep_id is not None else (self.current_paper().id if self.current_paper() else None)
         self.model_.reload()
         if cur is not None:
-            for r, p in enumerate(self.model_.papers):
-                if p.id == cur:
+            for r in range(self.proxy.rowCount()):
+                if self.proxy.index(r, 0).data(ID_ROLE) == cur:
                     self.selectRow(r)
+                    self.scrollTo(self.proxy.index(r, C_TITLE))
                     return
-        if self.model_.papers:
+        if self.proxy.rowCount():
             self.selectRow(0)
         else:
             self.current_paper_changed.emit(None)
@@ -139,11 +199,22 @@ class PaperTable(QTableView):
 
     def current_paper(self) -> Paper | None:
         ix = self.currentIndex()
-        return self.model_.paper_at(ix.row()) if ix.isValid() and ix.row() < len(self.model_.papers) else None
+        return self._paper_for(ix) if ix.isValid() else None
 
     def selected_papers(self) -> list[Paper]:
         rows = sorted({ix.row() for ix in self.selectionModel().selectedRows()})
-        return [self.model_.paper_at(r) for r in rows]
+        return [p for p in (self._paper_for(self.proxy.index(r, 0)) for r in rows) if p]
+
+    def visible_papers(self) -> list[Paper]:
+        return [p for p in (self._paper_for(self.proxy.index(r, 0)) for r in range(self.proxy.rowCount())) if p]
+
+    def select_paper(self, pid: int) -> bool:
+        for r in range(self.proxy.rowCount()):
+            if self.proxy.index(r, 0).data(ID_ROLE) == pid:
+                self.selectRow(r)
+                self.scrollTo(self.proxy.index(r, C_TITLE))
+                return True
+        return False
 
     def _on_row(self, cur, _prev):
-        self.current_paper_changed.emit(self.model_.paper_at(cur.row()) if cur.isValid() else None)
+        self.current_paper_changed.emit(self._paper_for(cur) if cur.isValid() else None)

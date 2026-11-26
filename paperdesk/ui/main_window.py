@@ -1,4 +1,4 @@
-"""Main window: sidebar | paper table | (details / PDF reader)."""
+"""Main window: sidebar | filter bar + paper table | (Details / Read PDF / Graph)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,14 +6,15 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QSplitter, QStatusBar, QTabWidget, QToolBar, QWidget,
-    QVBoxLayout, QProgressDialog, QApplication,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QProgressDialog, QSpinBox, QSplitter, QStatusBar, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
 from paperdesk import APP_NAME, __version__
-from paperdesk.core import library, paths
+from paperdesk.core import citations, exporters, importers, library, paths
 from paperdesk.core.db import STATUS_LABELS, Database, Paper
 from paperdesk.ui.detail_pane import DetailPane
+from paperdesk.ui.graph_view import GraphView
 from paperdesk.ui.paper_table import PaperTable
 from paperdesk.ui.pdf_viewer import PdfViewer
 from paperdesk.ui.sidebar import Sidebar
@@ -24,7 +25,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.db = db
         self.setWindowTitle(APP_NAME)
-        self.resize(1400, 860)
+        self.resize(1480, 900)
         self.setAcceptDrops(True)
 
         # --- widgets
@@ -32,29 +33,54 @@ class MainWindow(QMainWindow):
         self.table = PaperTable(db)
         self.details = DetailPane(db)
         self.viewer = PdfViewer(db)
+        self.graph = GraphView(db)
 
         self.search = QLineEdit()
         self.search.setObjectName("search")
         self.search.setPlaceholderText("Search title, authors, abstract, notes…  (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_filter)
+        self.fulltext = QCheckBox("in PDF text")
+        self.fulltext.setToolTip("Also search inside the full text of all PDFs")
+        self.fulltext.toggled.connect(self._apply_filter)
+        self.year_from = QSpinBox()
+        self.year_to = QSpinBox()
+        for sb in (self.year_from, self.year_to):
+            sb.setRange(0, 2100)
+            sb.setSpecialValueText("any")
+            sb.setKeyboardTracking(False)
+            sb.valueChanged.connect(self._apply_filter)
+        self.sort_hint = QLabel("")
+        self.sort_hint.setObjectName("muted")
 
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.addWidget(self.search, 1)
+        bar.addWidget(self.fulltext)
+        bar.addWidget(QLabel("Year"))
+        bar.addWidget(self.year_from)
+        bar.addWidget(QLabel("–"))
+        bar.addWidget(self.year_to)
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("muted")
         center = QWidget()
         cl = QVBoxLayout(center)
         cl.setContentsMargins(6, 6, 6, 0)
-        cl.addWidget(self.search)
+        cl.addLayout(bar)
         cl.addWidget(self.table)
+        cl.addWidget(self.count_label)
 
         self.right = QTabWidget()
         self.right.addTab(self.details, "Details")
         self.right.addTab(self.viewer, "Read PDF")
+        self.right.addTab(self.graph, "Graph")
         self.right.currentChanged.connect(self._on_right_tab)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.sidebar)
         split.addWidget(center)
         split.addWidget(self.right)
-        split.setSizes([210, 620, 570])
+        split.setSizes([220, 640, 600])
         split.setStretchFactor(1, 2)
         split.setStretchFactor(2, 2)
         self.split = split
@@ -67,13 +93,18 @@ class MainWindow(QMainWindow):
         # --- wiring
         self.sidebar.selection_changed.connect(lambda *_: self._apply_filter())
         self.sidebar.data_changed.connect(self._refresh_all)
+        self.sidebar.papers_dropped.connect(self._on_drop_to_sidebar)
         self.table.current_paper_changed.connect(self._on_paper)
         self.table.open_requested.connect(self._open_reader)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.details.paper_saved.connect(self._after_save)
+        self.details.open_paper.connect(self._jump_to)
+        self.details.detect_requested.connect(self._detect_citations)
         self.viewer.notes_changed.connect(self.details.set_notes_external)
         self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
+        self.graph.paper_selected.connect(lambda pid: self.table.select_paper(pid))
+        self.graph.paper_activated.connect(self._jump_to)
 
         self._refresh_all()
         self._status(f"Library: {paths.library_dir()}")
@@ -94,35 +125,67 @@ class MainWindow(QMainWindow):
 
         self.a_import = act("＋ Import PDFs", self.import_files, "Ctrl+I", "Add PDF files (or drag & drop onto the window)")
         self.a_import_dir = act("Import folder", self.import_folder, "Ctrl+Shift+I")
-        self.a_new_list = act("New list", self.sidebar.new_list, "Ctrl+L")
+        self.a_import_refs = act("Import references (BibTeX / RIS / CSV / Zotero)…", self.import_references, "Ctrl+Alt+I")
+        self.a_match = act("Attach PDFs from folder to references…", self.match_pdfs, tip="Find PDFs for reference-only records by DOI/title")
+        self.a_attach = act("Attach PDF…", self._attach_pdf)
+        self.a_new_ref = act("New reference (no PDF)…", self._new_reference)
+        self.a_new_list = act("New collection", lambda: self.sidebar.new_list(None), "Ctrl+L")
         self.a_read = act("Open reader", lambda: self._open_reader(self.table.current_paper()), "Ctrl+R")
         self.a_external = act("Open in system viewer", self._open_external, "Ctrl+Shift+R")
         self.a_delete = act("Remove", self._delete_selected, "Delete")
-        self.a_bib = act("Export BibTeX", self._export_bibtex, "Ctrl+E")
-        self.a_md = act("Export notes (.md)", self._export_markdown)
-        self.a_folder = act("Library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
+        self.a_detect = act("Detect citations between papers", self._detect_citations)
+        self.a_folder = act("Open library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
         self.a_find = act("Find", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F")
         self.a_about = act("About", self._about)
         self.a_quit = act("Quit", self.close, "Ctrl+Q")
 
+        # exports
+        self.a_exp_bib = act("BibTeX (.bib)…", lambda: self._export_refs("bib"), "Ctrl+E")
+        self.a_exp_ris = act("RIS (.ris)…", lambda: self._export_refs("ris"))
+        self.a_exp_table = act("Library table (Excel / CSV)…", self._export_table)
+        self.a_exp_matrix = act("Review matrix (Excel / CSV / Markdown)…", self._export_matrix)
+        self.a_exp_md = act("Markdown notes folder (Obsidian)…", self._export_md_folder)
+        self.a_exp_md_one = act("This paper's notes (.md)…", self._export_markdown)
+        self.a_exp_hl = act("Highlights report (.md)…", self._export_highlights)
+        self.a_exp_json = act("Everything as JSON…", self._export_json)
+        self.a_backup = act("Full backup (.zip with PDFs)…", self._export_backup)
+
         for a in (self.a_import, self.a_import_dir, self.a_new_list):
             tb.addAction(a)
         tb.addSeparator()
-        for a in (self.a_read, self.a_bib, self.a_delete):
+        for a in (self.a_read, self.a_delete):
             tb.addAction(a)
+        tb.addSeparator()
+        exp_btn = QMenu("Export", self)
+        for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_table, self.a_exp_matrix, None, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
+            exp_btn.addSeparator() if a is None else exp_btn.addAction(a)
+        self.export_menu = exp_btn
+        exp_act = QAction("Export ▾", self)
+        exp_act.setMenu(exp_btn)
+        exp_act.triggered.connect(lambda: exp_btn.exec(self.cursor().pos()))
+        tb.addAction(exp_act)
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        for a in (self.a_import, self.a_import_dir, self.a_new_list, None, self.a_bib, self.a_md, None, self.a_folder, None, self.a_quit):
+        for a in (self.a_import, self.a_import_dir, self.a_import_refs, self.a_match, self.a_new_ref, None, self.a_new_list):
             f.addSeparator() if a is None else f.addAction(a)
+        f.addSeparator()
+        f.addMenu(exp_btn)
+        f.addSeparator()
+        f.addAction(self.a_folder)
+        f.addSeparator()
+        f.addAction(self.a_quit)
         p = m.addMenu("&Paper")
-        for a in (self.a_read, self.a_external, self.a_delete):
+        for a in (self.a_read, self.a_external, self.a_attach, self.a_delete):
             p.addAction(a)
         p.addSeparator()
         for key, label in STATUS_LABELS.items():
             p.addAction(QAction(f"Mark as {label}", self, triggered=lambda _, k=key: self._set_status(k)))
+        p.addSeparator()
+        p.addAction(self.a_detect)
         v = m.addMenu("&View")
         v.addAction(self.a_find)
+        v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
         h = m.addMenu("&Help")
         h.addAction(self.a_about)
         self.addAction(self.a_find)
@@ -138,15 +201,19 @@ class MainWindow(QMainWindow):
         if d:
             self._import_paths(sorted(Path(d).rglob("*.pdf")))
 
+    def _progress(self, title: str, n: int) -> QProgressDialog:
+        dlg = QProgressDialog(title, "Cancel", 0, n, self)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(400)
+        return dlg
+
     def _import_paths(self, files: list[Path]):
         files = [f for f in files if f.suffix.lower() == ".pdf"]
         if not files:
             return
         kind, value = self.sidebar.current_selection()
         auto_tags = [value] if kind == "tag" else None
-        dlg = QProgressDialog("Importing…", "Cancel", 0, len(files), self)
-        dlg.setWindowModality(Qt.WindowModal)
-        dlg.setMinimumDuration(400)
+        dlg = self._progress("Importing…", len(files))
         added = skipped = failed = 0
         last_id = None
         for i, f in enumerate(files):
@@ -169,31 +236,121 @@ class MainWindow(QMainWindow):
         self._refresh_all(keep_id=last_id)
         self._status(f"Imported {added}, skipped {skipped} duplicate(s), {failed} failed.")
 
+    def import_references(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Import references", str(Path.home()),
+                                            "Reference files (*.bib *.ris *.csv);;BibTeX (*.bib);;RIS (*.ris);;CSV (*.csv)")
+        if not fn:
+            return
+        try:
+            entries = importers.parse_any(Path(fn))
+        except Exception as e:
+            QMessageBox.warning(self, "Import", f"Could not read file:\n{e}")
+            return
+        if not entries:
+            QMessageBox.information(self, "Import", "No entries found in that file.")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Import references")
+        box.setText(f"{len(entries)} entries found. Do you also want to pick a folder with the PDFs (e.g. the Zotero export folder or your storage folder) so they get attached?")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        box.button(QMessageBox.Yes).setText("Choose PDF folder")
+        box.button(QMessageBox.No).setText("Import without PDFs")
+        r = box.exec()
+        if r == QMessageBox.Cancel:
+            return
+        bases = [Path(fn).parent]
+        if r == QMessageBox.Yes:
+            d = QFileDialog.getExistingDirectory(self, "Folder containing the PDFs", str(Path(fn).parent))
+            if d:
+                bases.insert(0, Path(d))
+        kind, value = self.sidebar.current_selection()
+        dlg = self._progress("Importing references…", len(entries))
+
+        def prog(i, n, title):
+            dlg.setLabelText(title[:70])
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+        stats = importers.import_entries(self.db, entries, pdf_bases=bases, list_id=value if kind == "list" else None, progress=prog)
+        dlg.setValue(len(entries))
+        self._refresh_all()
+        self._status(f"References: {stats['added']} added, {stats['updated']} updated, {stats['skipped']} already present, {stats['attached']} PDFs attached.")
+
+    def match_pdfs(self):
+        d = QFileDialog.getExistingDirectory(self, "Folder with PDFs", str(Path.home()))
+        if d:
+            n = importers.match_pdfs_to_references(self.db, Path(d))
+            self._refresh_all()
+            self._status(f"Attached {n} PDF(s) to reference records.")
+
+    def _attach_pdf(self):
+        p = self.table.current_paper()
+        if not p:
+            return
+        fn, _ = QFileDialog.getOpenFileName(self, "Attach PDF", str(Path.home()), "PDF files (*.pdf)")
+        if fn:
+            err = library.attach_pdf(self.db, p.id, Path(fn))
+            if err:
+                QMessageBox.warning(self, "Attach PDF", err)
+            self._refresh_all(keep_id=p.id)
+
+    def _new_reference(self):
+        from PySide6.QtWidgets import QInputDialog
+        title, ok = QInputDialog.getText(self, "New reference", "Title:")
+        if ok and title.strip():
+            pid = library.add_reference(self.db, title=title.strip())
+            kind, value = self.sidebar.current_selection()
+            if kind == "list":
+                self.db.add_to_list(value, pid)
+            self._refresh_all(keep_id=pid)
+            self.right.setCurrentWidget(self.details)
+
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith(".pdf") or Path(u.toLocalFile()).is_dir() for u in e.mimeData().urls()):
+        if e.mimeData().hasUrls():
             e.acceptProposedAction()
 
     def dropEvent(self, e):
         files: list[Path] = []
+        refs: list[Path] = []
         for u in e.mimeData().urls():
             p = Path(u.toLocalFile())
             if p.is_dir():
                 files += sorted(p.rglob("*.pdf"))
             elif p.suffix.lower() == ".pdf":
                 files.append(p)
-        self._import_paths(files)
+            elif p.suffix.lower() in (".bib", ".ris", ".csv"):
+                refs.append(p)
+        if files:
+            self._import_paths(files)
+        for r in refs:
+            try:
+                stats = importers.import_entries(self.db, importers.parse_any(r), pdf_bases=[r.parent])
+                self._status(f"{r.name}: {stats['added']} added, {stats['attached']} PDFs attached.")
+            except Exception as ex:
+                QMessageBox.warning(self, "Import", f"{r.name}: {ex}")
+        if refs:
+            self._refresh_all()
 
     # -------------------------------------------------------------- state
-    def _apply_filter(self):
+    def _apply_filter(self, *_):
         kind, value = self.sidebar.current_selection()
-        f = {"query": self.search.text().strip() or None}
+        f = {"query": self.search.text().strip() or None, "fulltext": self.fulltext.isChecked(),
+             "year_from": self.year_from.value() or None, "year_to": self.year_to.value() or None}
         if kind == "status":
             f["status"] = value
         elif kind == "tag":
             f["tag"] = value
         elif kind == "list":
             f["list_id"] = value
+        elif kind == "no_pdf":
+            f["has_pdf"] = False
+        elif kind == "starred":
+            f["order"] = "rating DESC, added_at DESC"
         self.table.set_filter(**f)
+        if kind == "starred":
+            self.table.model_.papers = [p for p in self.table.model_.papers if p.rating >= 4]
+            self.table.model_.layoutChanged.emit()
+        self.count_label.setText(f"{self.table.proxy.rowCount()} papers")
 
     def _refresh_all(self, keep_id: int | None = None):
         self.sidebar.refresh()
@@ -201,6 +358,8 @@ class MainWindow(QMainWindow):
         self._apply_filter()
         if keep_id is not None:
             self.table.reload(keep_id)
+        if self.right.currentWidget() is self.graph:
+            self.graph.rebuild()
 
     def _after_save(self, pid: int):
         self.sidebar.refresh()
@@ -210,36 +369,65 @@ class MainWindow(QMainWindow):
     def _on_paper(self, paper: Paper | None):
         self.details.load(paper)
         self.viewer.load(paper)
+        self.graph.set_focus(paper.id if paper else None)
+
+    def _jump_to(self, pid: int):
+        if not self.table.select_paper(pid):
+            self.sidebar._select(("all", None))
+            self.search.clear()
+            self.table.select_paper(pid)
+        self.right.setCurrentWidget(self.details)
 
     def _on_right_tab(self, idx: int):
         self.details.flush()
         self.viewer.flush()
         sizes = self.split.sizes()
         total = sum(sizes)
-        if self.right.widget(idx) is self.viewer:
+        w = self.right.widget(idx)
+        if w is self.viewer or w is self.graph:
             if self._browse_sizes is None:
                 self._browse_sizes = sizes
-            self.split.setSizes([sizes[0], max(260, int(total * 0.22)), total - sizes[0] - max(260, int(total * 0.22))])
+            mid = max(260, int(total * 0.22))
+            self.split.setSizes([sizes[0], mid, total - sizes[0] - mid])
+            if w is self.graph:
+                self.graph.rebuild()
         elif self._browse_sizes:
             self.split.setSizes(self._browse_sizes)
             self._browse_sizes = None
 
     def _open_reader(self, paper: Paper | None):
-        if paper:
-            self.right.setCurrentWidget(self.viewer)
-            if paper.status == "to_read":
-                self.db.update_paper(paper.id, status="reading")
-                self._after_save(paper.id)
+        if not paper:
+            return
+        if not paper.file_path:
+            if QMessageBox.question(self, "No PDF", "This record has no PDF yet. Attach one now?") == QMessageBox.Yes:
+                self._attach_pdf()
+            return
+        self.right.setCurrentWidget(self.viewer)
+        if paper.status == "to_read":
+            self.db.update_paper(paper.id, status="reading")
+            self._after_save(paper.id)
 
     def _open_external(self):
         p = self.table.current_paper()
-        if p:
+        if p and p.file_path:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.abs_path)))
 
     def _set_status(self, status: str):
         for p in self.table.selected_papers():
             self.db.update_paper(p.id, status=status)
         self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
+
+    def _on_drop_to_sidebar(self, kind: str, value, ids: list[int]):
+        for pid in ids:
+            if kind == "list":
+                self.db.add_to_list(value, pid)
+            elif kind == "tag":
+                p = self.db.get_paper(pid)
+                self.db.set_tags(pid, sorted(set(p.tags) | {value}))
+            elif kind == "status":
+                self.db.update_paper(pid, status=value)
+        self._refresh_all(keep_id=ids[0] if ids else None)
+        self._status(f"{len(ids)} paper(s) → {kind} '{value}'")
 
     def _delete_selected(self):
         sel = self.table.selected_papers()
@@ -250,12 +438,12 @@ class MainWindow(QMainWindow):
             for p in sel:
                 self.db.remove_from_list(value, p.id)
             self._refresh_all()
-            self._status(f"Removed {len(sel)} paper(s) from list.")
+            self._status(f"Removed {len(sel)} paper(s) from collection.")
             return
         box = QMessageBox(self)
         box.setWindowTitle("Remove paper")
         box.setText(f"Remove {len(sel)} paper(s) from the library?")
-        box.setInformativeText("The PDF copy in the library folder will also be deleted. Your original file (if imported by copy) is untouched.")
+        box.setInformativeText("The PDF copy in the library folder, notes, highlights and links will be deleted. Your original file is untouched.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         if box.exec() != QMessageBox.Yes:
             return
@@ -265,6 +453,24 @@ class MainWindow(QMainWindow):
             library.remove_paper(self.db, p.id)
         self._refresh_all()
 
+    def _detect_citations(self):
+        self.details.flush()
+        dlg = self._progress("Scanning reference lists…", max(1, self.db.counts()["all"]))
+
+        def prog(i, n, title):
+            dlg.setMaximum(n)
+            dlg.setLabelText(title[:70])
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+        n = citations.detect(self.db, progress=prog)
+        dlg.close()
+        self.details.reload_links()
+        self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
+        self._status(f"Citation detection: {n} new link(s).")
+        if n:
+            self.right.setCurrentWidget(self.graph)
+
     def _table_menu(self, pos):
         p = self.table.current_paper()
         if not p:
@@ -272,22 +478,28 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction(self.a_read)
         m.addAction(self.a_external)
+        m.addAction(self.a_attach)
         m.addSeparator()
         st = m.addMenu("Set status")
         for key, label in STATUS_LABELS.items():
             st.addAction(QAction(label, self, triggered=lambda _, k=key: self._set_status(k)))
-        lm = m.addMenu("Add to reading list")
-        lists = self.db.all_lists()
+        lm = m.addMenu("Add to collection")
+        lists = self.db.list_tree()
         if not lists:
-            lm.addAction(QAction("(no lists — create one)", self, triggered=self.sidebar.new_list))
+            lm.addAction(QAction("(no collections — create one)", self, triggered=lambda: self.sidebar.new_list(None)))
         in_lists = set(self.db.lists_of(p.id))
+        names = {l["id"]: l["name"] for l in lists}
         for l in lists:
-            a = QAction(("✓ " if l["id"] in in_lists else "") + l["name"], self)
+            path = l["name"]
+            par = l["parent_id"]
+            while par:
+                path = names.get(par, "") + " / " + path
+                par = next((x["parent_id"] for x in lists if x["id"] == par), None)
+            a = QAction(("✓ " if l["id"] in in_lists else "") + path, self)
             a.triggered.connect(lambda _, lid=l["id"], on=l["id"] in in_lists: self._toggle_list(lid, on))
             lm.addAction(a)
         m.addSeparator()
-        m.addAction(self.a_bib)
-        m.addAction(self.a_md)
+        m.addMenu(self.export_menu)
         m.addSeparator()
         m.addAction(self.a_delete)
         m.exec(self.table.viewport().mapToGlobal(pos))
@@ -298,37 +510,94 @@ class MainWindow(QMainWindow):
         self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
 
     # ------------------------------------------------------------- export
-    def _export_bibtex(self):
+    def _scope(self) -> list[Paper]:
+        """Selected papers if more than one is selected, otherwise everything in the current view."""
         self.details.flush()
-        sel = self.table.selected_papers() or self.table.model_.papers
-        if not sel:
+        sel = self.table.selected_papers()
+        return sel if len(sel) > 1 else self.table.visible_papers()
+
+    def _save_as(self, title: str, default: str, filt: str) -> Path | None:
+        fn, _ = QFileDialog.getSaveFileName(self, title, str(Path.home() / default), filt)
+        return Path(fn) if fn else None
+
+    def _export_refs(self, fmt: str):
+        papers = self._scope()
+        if not papers:
             return
-        fn, _ = QFileDialog.getSaveFileName(self, "Export BibTeX", str(Path.home() / "references.bib"), "BibTeX (*.bib)")
-        if fn:
-            Path(fn).write_text(library.to_bibtex(sel), encoding="utf-8")
-            self._status(f"Exported {len(sel)} entries to {fn}")
+        path = self._save_as("Export references", f"references.{fmt}", "BibTeX (*.bib)" if fmt == "bib" else "RIS (*.ris)")
+        if path:
+            path.write_text(library.to_bibtex(papers) if fmt == "bib" else exporters.to_ris(papers), encoding="utf-8")
+            self._status(f"Exported {len(papers)} references → {path}")
+
+    def _export_table(self):
+        papers = self._scope()
+        path = self._save_as("Export library table", "paperdesk_library.xlsx", "Excel (*.xlsx);;CSV (*.csv)")
+        if path and papers:
+            exporters.export_table(self.db, papers, path)
+            self._status(f"Exported table of {len(papers)} papers → {path}")
+
+    def _export_matrix(self):
+        papers = self._scope()
+        path = self._save_as("Export review matrix", "review_matrix.xlsx", "Excel (*.xlsx);;CSV (*.csv);;Markdown table (*.md)")
+        if path and papers:
+            exporters.export_review_matrix(self.db, papers, path)
+            self._status(f"Exported review matrix ({len(papers)} papers) → {path}")
+
+    def _export_md_folder(self):
+        papers = self._scope()
+        d = QFileDialog.getExistingDirectory(self, "Folder for Markdown files", str(Path.home()))
+        if d and papers:
+            n = exporters.export_markdown_folder(self.db, papers, Path(d))
+            self._status(f"Wrote {n} Markdown files → {d}")
 
     def _export_markdown(self):
         self.details.flush()
         p = self.table.current_paper()
         if not p:
             return
-        fn, _ = QFileDialog.getSaveFileName(self, "Export notes", str(Path.home() / f"{Path(p.file_path).stem}.md"), "Markdown (*.md)")
-        if fn:
-            md = library.to_markdown(self.db.get_paper(p.id))
-            hl = self.viewer.all_highlights_markdown()
-            if hl:
-                md += "\n## Highlights\n\n" + hl + "\n"
-            Path(fn).write_text(md, encoding="utf-8")
-            self._status(f"Exported notes to {fn}")
+        path = self._save_as("Export notes", f"{Path(p.file_path).stem or 'paper'}.md", "Markdown (*.md)")
+        if path:
+            path.write_text(exporters.paper_markdown(self.db, self.db.get_paper(p.id)), encoding="utf-8")
+            self._status(f"Exported notes → {path}")
+
+    def _export_highlights(self):
+        papers = self._scope()
+        path = self._save_as("Export highlights report", "highlights.md", "Markdown (*.md)")
+        if path and papers:
+            path.write_text(exporters.highlights_report(self.db, papers), encoding="utf-8")
+            self._status(f"Exported highlights → {path}")
+
+    def _export_json(self):
+        self.details.flush()
+        path = self._save_as("Export JSON", "paperdesk_export.json", "JSON (*.json)")
+        if path:
+            exporters.export_json(self.db, path)
+            self._status(f"Exported JSON → {path}")
+
+    def _export_backup(self):
+        self.details.flush()
+        path = self._save_as("Full backup", "paperdesk_backup.zip", "Zip (*.zip)")
+        if not path:
+            return
+        dlg = self._progress("Backing up…", 1)
+
+        def prog(i, n, name):
+            dlg.setMaximum(n)
+            dlg.setLabelText(name)
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+        n = exporters.export_backup(self.db, path, progress=prog)
+        dlg.close()
+        self._status(f"Backup with {n} files → {path}")
 
     def _about(self):
         QMessageBox.about(self, f"About {APP_NAME}",
-                          f"<b>{APP_NAME}</b> {__version__}<br>Offline paper library — PDFs, tags, reading lists, notes.<br>"
-                          f"No network access. Data folder:<br><code>{paths.data_dir()}</code>")
+                          f"<b>{APP_NAME}</b> {__version__}<br>Offline paper library — PDFs, tags, collections, notes, highlights, "
+                          f"review matrix, citation graph.<br>No network access. Data folder:<br><code>{paths.data_dir()}</code>")
 
     def _status(self, msg: str):
-        self.statusBar().showMessage(msg, 8000)
+        self.statusBar().showMessage(msg, 10000)
 
     def closeEvent(self, e):
         self.details.flush()

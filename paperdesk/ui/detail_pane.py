@@ -1,19 +1,24 @@
-"""Right pane: editable metadata, tags, status, summary and notes. Auto-saves."""
+"""Right pane: Info (metadata), Summary, Notes, Review (your extraction fields), Related (links). Auto-saves."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
-    QSpinBox, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from paperdesk.core.db import PRIORITY_LABELS, STATUS_LABELS, Database, Paper
+from paperdesk.core.db import PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
 from paperdesk.ui.tag_editor import TagEditor
 from paperdesk.ui.widgets import StarRating
 
+ENTRY_TYPES = ["article", "inproceedings", "book", "incollection", "phdthesis", "mastersthesis", "techreport", "misc"]
+
 
 class DetailPane(QWidget):
-    paper_saved = Signal(int)   # paper id, after a save -> table/sidebar refresh
+    paper_saved = Signal(int)
+    open_paper = Signal(int)          # jump to another paper (from Related tab)
+    detect_requested = Signal()       # run citation detection
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
@@ -24,11 +29,14 @@ class DetailPane(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(600)
         self._timer.timeout.connect(self.save)
+        self._field_edits: dict[str, QPlainTextEdit] = {}
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_info(), "Info")
         self.tabs.addTab(self._build_text("summary"), "Summary")
         self.tabs.addTab(self._build_text("notes"), "Notes")
+        self.tabs.addTab(self._build_review(), "Review")
+        self.tabs.addTab(self._build_related(), "Related")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.tabs)
@@ -46,8 +54,14 @@ class DetailPane(QWidget):
         self.year = QSpinBox()
         self.year.setRange(0, 2100)
         self.year.setSpecialValueText("—")
+        self.entry_type = QComboBox()
+        self.entry_type.addItems(ENTRY_TYPES)
         self.venue = QLineEdit()
+        self.venue.setPlaceholderText("journal / conference / publisher")
         self.doi = QLineEdit()
+        self.url = QLineEdit()
+        self.volume = QLineEdit()
+        self.pages = QLineEdit()
         self.status = QComboBox()
         for k, v in STATUS_LABELS.items():
             self.status.addItem(v, k)
@@ -57,29 +71,44 @@ class DetailPane(QWidget):
         self.rating = StarRating()
         self.tags = TagEditor()
         self.abstract = QPlainTextEdit()
-        self.abstract.setMaximumHeight(160)
+        self.abstract.setMaximumHeight(150)
         self.file_label = QLabel()
         self.file_label.setObjectName("muted")
         self.file_label.setWordWrap(True)
+        self.cite_label = QLineEdit()
+        self.cite_label.setReadOnly(True)
+        self.cite_label.setObjectName("muted")
 
         form.addRow("Title", self.title)
         form.addRow("Authors", self.authors)
-        form.addRow("Year", self.year)
+        row = QHBoxLayout()
+        row.addWidget(self.year)
+        row.addWidget(QLabel("Type"))
+        row.addWidget(self.entry_type, 1)
+        form.addRow("Year", row)
         form.addRow("Venue", self.venue)
+        row2 = QHBoxLayout()
+        row2.addWidget(self.volume)
+        row2.addWidget(QLabel("Pages"))
+        row2.addWidget(self.pages)
+        form.addRow("Volume", row2)
         form.addRow("DOI", self.doi)
+        form.addRow("URL", self.url)
         form.addRow("Status", self.status)
         form.addRow("Priority", self.priority)
         form.addRow("Rating", self.rating)
         form.addRow("Tags", self.tags)
         form.addRow("Abstract", self.abstract)
+        form.addRow("Cite as", self.cite_label)
         form.addRow("File", self.file_label)
 
-        for w_ in (self.authors, self.venue, self.doi):
+        for w_ in (self.authors, self.venue, self.doi, self.url, self.volume, self.pages):
             w_.textChanged.connect(self._dirty)
         self.tags.changed.connect(self._dirty)
         self.title.textChanged.connect(self._dirty)
         self.abstract.textChanged.connect(self._dirty)
         self.year.valueChanged.connect(self._dirty)
+        self.entry_type.currentIndexChanged.connect(self._dirty)
         self.status.currentIndexChanged.connect(self._dirty)
         self.priority.currentIndexChanged.connect(self._dirty)
         self.rating.changed.connect(self._dirty)
@@ -94,8 +123,8 @@ class DetailPane(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 4, 4, 4)
-        hint = QLabel({"summary": "Your own summary of the paper (Markdown). Key contribution, method, what it means for your work.",
-                       "notes": "Free notes, quotes, criticism, to-dos (Markdown)."}[field])
+        hint = QLabel({"summary": "Your own summary (Markdown): contribution, method, result, what it means for your work.",
+                       "notes": "Free notes, quotes, criticism, to-dos (Markdown). Also editable in the reader."}[field])
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         edit = QPlainTextEdit()
@@ -104,6 +133,85 @@ class DetailPane(QWidget):
         setattr(self, field, edit)
         lay.addWidget(hint)
         lay.addWidget(edit)
+        return w
+
+    def _build_review(self) -> QWidget:
+        w = QWidget()
+        self.review_lay = QVBoxLayout(w)
+        self.review_lay.setContentsMargins(4, 4, 4, 4)
+        head = QHBoxLayout()
+        hint = QLabel("Structured extraction for your literature review. These fields become columns in File → Export → Review matrix.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        head.addWidget(hint, 1)
+        btn = QToolButton()
+        btn.setText("Edit fields…")
+        btn.clicked.connect(self._edit_fields)
+        head.addWidget(btn)
+        self.review_lay.addLayout(head)
+        self.review_form_host = QWidget()
+        self.review_form = QFormLayout(self.review_form_host)
+        self.review_form.setLabelAlignment(Qt.AlignRight | Qt.AlignTop)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.review_form_host)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        self.review_lay.addWidget(scroll)
+        self._rebuild_review_form()
+        return w
+
+    def _rebuild_review_form(self):
+        while self.review_form.rowCount():
+            self.review_form.removeRow(0)
+        self._field_edits = {}
+        for name in self.db.review_fields():
+            e = QPlainTextEdit()
+            e.setMaximumHeight(72)
+            e.setPlaceholderText("…")
+            e.textChanged.connect(self._dirty)
+            self._field_edits[name] = e
+            self.review_form.addRow(name.replace('&', '&&'), e)
+
+    def _edit_fields(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Review fields")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("One field per line. Order = column order in the review matrix. Renaming a field keeps its values only if the name is unchanged."))
+        edit = QPlainTextEdit("\n".join(self.db.review_fields()))
+        lay.addWidget(edit)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            self.flush()
+            self.db.set_review_fields([l.strip() for l in edit.toPlainText().splitlines() if l.strip()])
+            self._rebuild_review_form()
+            self.load(self.paper)
+
+    def _build_related(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        hint = QLabel("Links to other papers in your library. → outgoing, ← incoming. Dashed/auto = detected from the reference list. Double-click to jump.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.links = QListWidget()
+        self.links.itemDoubleClicked.connect(lambda it: self.open_paper.emit(it.data(Qt.UserRole)["other_id"]))
+        self.links.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.links.customContextMenuRequested.connect(self._link_menu)
+        lay.addWidget(self.links)
+        row = QHBoxLayout()
+        add = QPushButton("＋ Add relation…")
+        add.clicked.connect(self._add_link)
+        det = QPushButton("Detect citations")
+        det.setToolTip("Scan reference lists of all PDFs for other papers in the library")
+        det.clicked.connect(self.detect_requested.emit)
+        row.addWidget(add)
+        row.addWidget(det)
+        row.addStretch()
+        lay.addLayout(row)
         return w
 
     # ----------------------------------------------------------- data
@@ -122,8 +230,12 @@ class DetailPane(QWidget):
         self.title.setPlainText(paper.title)
         self.authors.setText(paper.authors)
         self.year.setValue(paper.year or 0)
+        self.entry_type.setCurrentText(paper.entry_type if paper.entry_type in ENTRY_TYPES else "article")
         self.venue.setText(paper.venue)
         self.doi.setText(paper.doi)
+        self.url.setText(paper.url)
+        self.volume.setText(paper.volume)
+        self.pages.setText(paper.pages)
         self.status.setCurrentIndex(self.status.findData(paper.status))
         self.priority.setCurrentIndex(self.priority.findData(paper.priority))
         self.rating.setValue(paper.rating)
@@ -131,8 +243,50 @@ class DetailPane(QWidget):
         self.abstract.setPlainText(paper.abstract)
         self.summary.setPlainText(paper.summary)
         self.notes.setPlainText(paper.notes)
-        self.file_label.setText(f"{paper.file_path}  ·  {paper.page_count} pages  ·  added {paper.added_at[:10]}")
+        from paperdesk.core.exporters import _short_cite
+        self.cite_label.setText(_short_cite(paper))
+        if paper.file_path:
+            self.file_label.setText(f"{paper.file_path}  ·  {paper.page_count} pages  ·  added {paper.added_at[:10]}")
+        else:
+            self.file_label.setText("No PDF attached (reference only). Right-click the paper → Attach PDF…")
+        vals = self.db.fields_of(paper.id)
+        for name, e in self._field_edits.items():
+            e.setPlainText(vals.get(name, ""))
+        self.reload_links()
         self._loading = False
+
+    def reload_links(self):
+        self.links.clear()
+        if not self.paper:
+            return
+        for l in self.db.links_of(self.paper.id):
+            arrow = "→" if l["direction"] == "out" else "←"
+            label = RELATIONS.get(l["relation"], l["relation"])
+            if l["direction"] == "in" and l["relation"] == "cites":
+                label = "cited by"
+            it = QListWidgetItem(f"{arrow} {label}: {l['other_title'][:90]}" + ("  (auto)" if l["auto"] else "") + (f"\n   {l['note']}" if l["note"] else ""))
+            it.setData(Qt.UserRole, l)
+            self.links.addItem(it)
+
+    def _link_menu(self, pos):
+        it = self.links.itemAt(pos)
+        if not it:
+            return
+        l = it.data(Qt.UserRole)
+        m = QMenu(self)
+        m.addAction(QAction("Open paper", self, triggered=lambda: self.open_paper.emit(l["other_id"])))
+        m.addAction(QAction("Remove relation", self, triggered=lambda: (self.db.delete_link(l["id"]), self.reload_links(), self.paper_saved.emit(self.paper.id))))
+        m.exec(self.links.viewport().mapToGlobal(pos))
+
+    def _add_link(self):
+        if not self.paper:
+            return
+        dlg = _LinkDialog(self.db, self.paper, self)
+        if dlg.exec() == QDialog.Accepted and dlg.target_id():
+            a, b = (self.paper.id, dlg.target_id()) if dlg.direction.currentIndex() == 0 else (dlg.target_id(), self.paper.id)
+            self.db.add_link(a, b, dlg.relation.currentData(), dlg.note.text().strip())
+            self.reload_links()
+            self.paper_saved.emit(self.paper.id)
 
     def _dirty(self, *_):
         if not self._loading and self.paper:
@@ -147,8 +301,12 @@ class DetailPane(QWidget):
             title=self.title.toPlainText().strip() or self.paper.title,
             authors=self.authors.text().strip(),
             year=self.year.value() or None,
+            entry_type=self.entry_type.currentText(),
             venue=self.venue.text().strip(),
             doi=self.doi.text().strip(),
+            url=self.url.text().strip(),
+            volume=self.volume.text().strip(),
+            pages=self.pages.text().strip(),
             status=self.status.currentData(),
             priority=self.priority.currentData(),
             rating=self.rating.value(),
@@ -157,11 +315,12 @@ class DetailPane(QWidget):
             notes=self.notes.toPlainText(),
         )
         self.db.set_tags(pid, self.tags.tags())
+        for name, e in self._field_edits.items():
+            self.db.set_field(pid, name, e.toPlainText().strip())
         self.paper = self.db.get_paper(pid)
         self.paper_saved.emit(pid)
 
     def set_notes_external(self, pid: int, text: str) -> None:
-        """Reader changed the notes; mirror without triggering a save."""
         if self.paper and self.paper.id == pid and self.notes.toPlainText() != text:
             self._loading = True
             self.notes.setPlainText(text)
@@ -172,3 +331,51 @@ class DetailPane(QWidget):
         if self._timer.isActive():
             self._timer.stop()
             self.save()
+
+
+class _LinkDialog(QDialog):
+    def __init__(self, db: Database, paper: Paper, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.setWindowTitle("Add relation")
+        self.resize(560, 420)
+        lay = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search paper in library…")
+        self.search.textChanged.connect(self._fill)
+        self.list = QListWidget()
+        row = QHBoxLayout()
+        self.direction = QComboBox()
+        self.direction.addItems(["This paper →", "← This paper"])
+        self.relation = QComboBox()
+        for k, v in RELATIONS.items():
+            self.relation.addItem(v, k)
+        self.relation.setCurrentIndex(1)
+        row.addWidget(self.direction)
+        row.addWidget(self.relation)
+        self.note = QLineEdit()
+        self.note.setPlaceholderText("optional note (why related?)")
+        lay.addWidget(self.search)
+        lay.addWidget(self.list)
+        lay.addLayout(row)
+        lay.addWidget(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.paper = paper
+        self._fill("")
+        self.list.itemDoubleClicked.connect(lambda _: self.accept())
+
+    def _fill(self, q: str):
+        self.list.clear()
+        for p in self.db.list_papers(query=q or None):
+            if p.id == self.paper.id:
+                continue
+            it = QListWidgetItem(f"{p.title[:90]}  ({p.year or 'n.d.'})")
+            it.setData(Qt.UserRole, p.id)
+            self.list.addItem(it)
+
+    def target_id(self) -> int | None:
+        it = self.list.currentItem()
+        return it.data(Qt.UserRole) if it else None

@@ -7,7 +7,7 @@ full-text search, and BibTeX export.
 **No network access.** The app contains no networking code (enforced by a test), talks to no
 server, and phones nothing home. Everything is stored in one folder you own.
 
-## Features (v0.2)
+## Features (v0.3)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -31,7 +31,32 @@ server, and phones nothing home. Everything is stored in one folder you own.
   selected passage into the notes as a quote with page number.
 - Tag picker: chips with ×, autocomplete per token, and a ▾ dropdown listing all existing tags.
 - Full-text search across title, authors, venue, abstract, summary, notes (SQLite FTS5).
-- Export: BibTeX (selection or current view), Markdown notes per paper (incl. highlights).
+- **Collections** (reading lists) can be nested: right-click → *New sub-collection*. A parent shows the
+  papers of all its sub-collections. Drag papers from the table onto a collection, tag or status in the
+  sidebar.
+- **Review fields** — your own extraction columns per paper (research question, method, sample, key
+  findings, relevance…; editable list). Shown in the *Review* tab; exported as a literature-review matrix.
+- **Related papers**: link papers to each other (cites / related / builds on / contradicts / same topic,
+  with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
+  each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
+  count, colour = status, dashed = auto-detected).
+- **Reference-only records**: import references without PDF (shown in italics, "Missing PDF" smart view),
+  attach a PDF later — by hand or *File → Attach PDFs from folder to references* (matches by DOI/title).
+- **Import**: BibTeX (.bib, incl. Zotero's `file` field → PDFs attached), RIS, CSV (header names are
+  auto-mapped; works with Zotero/Notion CSV exports), or just drop a .bib/.ris/.csv on the window.
+  Existing papers are matched by DOI or title; only empty fields are filled, user edits are never
+  overwritten.
+- **Search**: metadata + notes, optionally inside the full text of all PDFs ("in PDF text"), year range,
+  sortable columns (click header), column chooser (right-click header).
+- **Export** (menu *Export ▾*; applies to the selection, or the current view if nothing/one selected):
+  - BibTeX / RIS — for LaTeX, Word plug-ins, other reference managers
+  - Library table as Excel/CSV — every field incl. tags, collections, status, notes
+  - Review matrix as Excel/CSV/Markdown — paper × your review fields (+ citation, tags, summary)
+  - Markdown notes folder — one file per paper with summary, notes, review, highlights, `[[wiki-links]]`
+    to related papers (Obsidian-ready)
+  - Highlights report — all highlights of the selected papers, grouped by paper, with page numbers
+  - JSON — complete structured dump
+  - Full backup .zip — JSON + database + all PDFs (unzip into the data folder to restore)
 
 ## Run from source
 
@@ -91,12 +116,14 @@ python -m pytest tests -q
 | Reader: highlight current selection | Ctrl+H |
 | Reader: insert selection into notes | Ctrl+Shift+Q |
 | Reader: zoom | Ctrl+wheel, Ctrl+/- |
+| Import references file | Ctrl+Alt+I |
+| Show graph | Ctrl+G |
 
 ## Roadmap
 
 - Local LLM (Ollama / Qwen) for summaries and Q&A over a paper — strictly `localhost`, opt-in.
-- Citation graph between papers in the library.
-- Import from Zotero/BibTeX files.
+- Smarter PDF metadata (reference-list parsing, two-column layouts).
+- Duplicate finder, PDF renaming rules, per-collection notes.
 
 ## Project layout
 
@@ -107,7 +134,10 @@ paperdesk/
   core/schema.sql   SQLite schema (+ FTS5 triggers)
   core/db.py        database access layer
   core/pdfmeta.py   offline metadata extraction
-  core/library.py   import / remove / BibTeX / Markdown export
+  core/library.py   import / attach / remove / BibTeX
+  core/importers.py BibTeX, RIS, CSV, Zotero importers
+  core/exporters.py RIS, CSV/XLSX, review matrix, Markdown, JSON, backup
+  core/citations.py in-library citation detection
   ui/main_window.py window, toolbar, menus, drag & drop
   ui/sidebar.py     Library / Tags / Reading lists tree
   ui/paper_table.py paper table model + view
@@ -115,6 +145,7 @@ paperdesk/
   ui/pdf_view.py    annotatable page renderer (selection, highlights, notes)
   ui/pdf_viewer.py  reader toolbar + split side panel
   ui/tag_editor.py  tag chips / completer / dropdown
+  ui/graph_view.py  citation / relation graph
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py
 paperdesk.spec      PyInstaller build spec

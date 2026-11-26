@@ -72,6 +72,56 @@ def test_roundtrip(tmp_path: Path):
     db.close()
 
 
+def test_importers_exporters(tmp_path: Path):
+    from paperdesk.core import citations, exporters, importers
+    db = Database(tmp_path / "t.sqlite3")
+    bib = '''@article{k1, title={Alpha Study of Hint Ladders in Tutoring Systems}, author={Doe, Jane and John Smith},
+             year={2021}, journal={JLA}, doi={10.1/a}, keywords={hints, tutoring}}
+             @inproceedings{k2, title={Beta Paper Building on Alpha Ideas for Retrieval}, author={Roe, Max}, year={2023}}'''
+    es = importers.parse_bibtex(bib)
+    assert es[0]["authors"] == "Doe, Jane; Smith, John" and es[1]["entry_type"] == "inproceedings"
+    st = importers.import_entries(db, es)
+    assert st["added"] == 2 and importers.import_entries(db, es)["skipped"] == 2
+    ris = "TY  - JOUR\nTI  - Gamma RIS Entry\nAU  - Lee, Ann\nPY  - 2020\nDO  - 10.1/g\nER  - \n"
+    assert importers.import_entries(db, importers.parse_ris(ris))["added"] == 1
+    csvp = tmp_path / "x.csv"
+    csvp.write_text("Title,Authors,Year,Tags,Status\nDelta CSV Row,\"A, B; C, D\",2019,x; y,Read\n", encoding="utf-8")
+    assert importers.import_entries(db, importers.parse_csv(csvp))["added"] == 1
+    papers = {p.title.split()[0]: p for p in db.list_papers()}
+    assert papers["Delta"].status == "read" and papers["Delta"].tags == ["x", "y"]
+    assert not papers["Alpha"].file_path  # reference only
+
+    # attaching a PDF whose title matches fills the reference instead of duplicating
+    pdf = _make_pdf(tmp_path / "alpha.pdf", "Alpha Study of Hint Ladders in Tutoring Systems", "Jane Doe, John Smith")
+    r = library.import_pdf(db, pdf)
+    assert r.paper_id == papers["Alpha"].id and db.get_paper(r.paper_id).file_path
+    assert db.counts()["all"] == 4
+
+    # citation detection: Beta's text references Alpha
+    db.update_paper(papers["Beta"].id, file_path="fake.pdf")
+    db.store_text(papers["Beta"].id, ["body", "References\nDoe, J. & Smith, J. (2021). Alpha Study of Hint Ladders in Tutoring Systems. JLA."])
+    assert citations.detect(db) == 1 and citations.detect(db) == 0
+    assert db.cited_by_counts() == {papers["Alpha"].id: 1}
+
+    # review fields + exports
+    db.set_field(papers["Alpha"].id, "Key findings", "ladders work")
+    cols, rows = exporters.review_matrix(db, db.list_papers())
+    assert "Key findings" in cols and any(r["Key findings"] == "ladders work" for r in rows)
+    exporters.export_review_matrix(db, db.list_papers(), tmp_path / "m.xlsx")
+    exporters.export_table(db, db.list_papers(), tmp_path / "t.csv")
+    assert (tmp_path / "m.xlsx").stat().st_size > 0 and "Alpha" in (tmp_path / "t.csv").read_text(encoding="utf-8-sig")
+    assert "TY  - CONF" in exporters.to_ris([papers["Beta"]])
+    assert "[[" in exporters.paper_markdown(db, db.get_paper(papers["Alpha"].id))
+    exporters.export_backup(db, tmp_path / "b.zip")
+    import zipfile
+    assert "paperdesk.json" in zipfile.ZipFile(tmp_path / "b.zip").namelist()
+
+    # nested lists
+    a = db.create_list("A"); b = db.create_list("B", parent_id=a); db.add_to_list(b, papers["Alpha"].id)
+    assert [p.id for p in db.list_papers(list_id=a)] == [papers["Alpha"].id]
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast

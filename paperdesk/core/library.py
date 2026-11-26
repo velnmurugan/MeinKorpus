@@ -50,6 +50,16 @@ def import_pdf(db: Database, src: Path, *, copy: bool = True, tags: list[str] | 
     except OSError as e:
         return ImportResult(src, None, error=str(e))
 
+    # A reference imported earlier (BibTeX/RIS) without PDF? Attach instead of duplicating.
+    existing = (db.paper_by_doi(info.doi) if info.doi else None) or db.paper_by_title(info.title)
+    if existing and not existing.file_path:
+        db.update_paper(existing.id, file_path=dest.name, file_sha256=sha, page_count=info.page_count,
+                        abstract=existing.abstract or info.abstract)
+        db.store_text(existing.id, pdfmeta.page_texts(dest))
+        if tags:
+            db.set_tags(existing.id, list(set(existing.tags) | set(tags)))
+        return ImportResult(src, existing.id)
+
     pid = db.add_paper(
         title=info.title or src.stem,
         authors=info.authors,
@@ -60,9 +70,46 @@ def import_pdf(db: Database, src: Path, *, copy: bool = True, tags: list[str] | 
         file_sha256=sha,
         page_count=info.page_count,
     )
+    db.store_text(pid, pdfmeta.page_texts(dest))
     if tags:
         db.set_tags(pid, tags)
     return ImportResult(src, pid)
+
+
+def attach_pdf(db: Database, paper_id: int, src: Path) -> str:
+    """Attach a PDF to a metadata-only record. Returns '' or an error message."""
+    p = db.get_paper(paper_id)
+    if not p:
+        return "paper not found"
+    src = Path(src)
+    if src.suffix.lower() != ".pdf" or not src.is_file():
+        return "not a PDF file"
+    sha = pdfmeta.sha256_of(src)
+    dup = db.paper_by_sha(sha)
+    if dup and dup.id != paper_id:
+        return f"this PDF is already attached to '{dup.title[:50]}'"
+    info = pdfmeta.extract(src)
+    base = f"{_safe_name(p.first_author.split()[-1] if p.first_author else 'Unknown', 30)}_{p.year or 'nd'}_{_safe_name(p.title, 60)}"
+    dest = paths.library_dir() / f"{base}.pdf"
+    i = 1
+    while dest.exists():
+        dest = paths.library_dir() / f"{base}_{i}.pdf"
+        i += 1
+    shutil.copy2(src, dest)
+    if p.file_path and p.abs_path.exists():
+        p.abs_path.unlink(missing_ok=True)
+    db.update_paper(paper_id, file_path=dest.name, file_sha256=sha, page_count=info.page_count,
+                    abstract=p.abstract or info.abstract, doi=p.doi or info.doi)
+    db.store_text(paper_id, pdfmeta.page_texts(dest))
+    return ""
+
+
+def add_reference(db: Database, **meta) -> int:
+    """Create a metadata-only record (no PDF yet)."""
+    import uuid
+    meta.setdefault("file_path", "")
+    meta["file_sha256"] = f"ref:{uuid.uuid4().hex}"
+    return db.add_paper(**meta)
 
 
 def import_folder(db: Database, folder: Path, recursive: bool = True) -> list[ImportResult]:

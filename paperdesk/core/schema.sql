@@ -84,6 +84,44 @@ CREATE TRIGGER IF NOT EXISTS papers_au AFTER UPDATE ON papers BEGIN
     VALUES (new.id, new.title, new.authors, new.venue, new.abstract, new.summary, new.notes);
 END;
 
+-- Directed links between papers in the library.
+CREATE TABLE IF NOT EXISTS paper_links (
+    id        INTEGER PRIMARY KEY,
+    from_id   INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    to_id     INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    relation  TEXT NOT NULL DEFAULT 'related',  -- cites | related | extends | contradicts | same_topic
+    note      TEXT NOT NULL DEFAULT '',
+    auto      INTEGER NOT NULL DEFAULT 0,       -- 1 = detected automatically from reference list
+    UNIQUE (from_id, to_id, relation)
+);
+
+-- User-defined review fields (literature-review matrix). Field names live in settings
+-- as JSON list under key 'review_fields'.
+CREATE TABLE IF NOT EXISTS paper_fields (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    field    TEXT NOT NULL,
+    value    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (paper_id, field)
+);
+
+-- Cached extracted text per page (offline full-text search + citation detection).
+CREATE TABLE IF NOT EXISTS paper_text (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    page     INTEGER NOT NULL,
+    text     TEXT NOT NULL,
+    PRIMARY KEY (paper_id, page)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS paper_text_fts USING fts5(
+    text, content='paper_text', content_rowid='rowid', tokenize='unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS paper_text_ai AFTER INSERT ON paper_text BEGIN
+    INSERT INTO paper_text_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS paper_text_ad AFTER DELETE ON paper_text BEGIN
+    INSERT INTO paper_text_fts(paper_text_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -1,4 +1,4 @@
-"""Left navigation: Library (status filters), Tags, Reading lists."""
+"""Left navigation: Library (smart views), Tags, nested Reading lists (collections)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -7,15 +7,16 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QTreeWidget, QTr
 
 from paperdesk.core.db import STATUS_LABELS, Database
 
-KIND, VALUE = Qt.UserRole, Qt.UserRole + 1
+KIND, VALUE, EXTRA = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
 
 
 class Sidebar(QTreeWidget):
     """Emits selection_changed(kind, value):
-         kind in {"all", "status", "tag", "list"}; value = status key / tag name / list id
+         kind in {"all", "status", "no_pdf", "starred", "tag", "list"}
     """
     selection_changed = Signal(str, object)
     data_changed = Signal()
+    papers_dropped = Signal(str, object, list)   # kind, value, [paper ids]
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
@@ -27,33 +28,64 @@ class Sidebar(QTreeWidget):
         self.customContextMenuRequested.connect(self._context_menu)
         self.currentItemChanged.connect(self._on_current)
         self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
         self.refresh()
 
     # ---------------------------------------------------------------- build
     def refresh(self, keep: tuple[str, object] | None = None) -> None:
         cur = keep or self.current_selection()
+        expanded = self._expanded_lists()
         self.blockSignals(True)
         self.clear()
-        counts = self.db.counts()
+        c = self.db.counts()
 
         lib = self._section("LIBRARY")
-        self._leaf(lib, f"All papers ({counts.get('all', 0)})", "all", None)
+        self._leaf(lib, f"All papers ({c.get('all', 0)})", "all", None)
         for key, label in STATUS_LABELS.items():
-            self._leaf(lib, f"{label} ({counts.get(key, 0)})", "status", key)
+            self._leaf(lib, f"{label} ({c.get(key, 0)})", "status", key)
+        self._leaf(lib, f"★ Favourites ({c.get('starred', 0)})", "starred", None)
+        if c.get("no_pdf"):
+            self._leaf(lib, f"Missing PDF ({c['no_pdf']})", "no_pdf", None)
 
         tags = self._section("TAGS")
         for t in self.db.all_tags():
             it = self._leaf(tags, f"{t['name']} ({t['n']})", "tag", t["name"])
             it.setForeground(0, QColor(t["color"]).darker(140))
-            it.setData(0, Qt.UserRole + 2, t["id"])
+            it.setData(0, EXTRA, t["id"])
 
-        lists = self._section("READING LISTS")
-        for l in self.db.all_lists():
-            self._leaf(lists, f"{l['name']} ({l['n']})", "list", l["id"])
+        lists = self._section("COLLECTIONS")
+        rows = self.db.list_tree()
+        by_parent: dict = {}
+        for l in rows:
+            by_parent.setdefault(l["parent_id"], []).append(l)
+        items: dict[int, QTreeWidgetItem] = {}
 
-        self.expandAll()
+        def add(parent_item, parent_id):
+            for l in by_parent.get(parent_id, []):
+                total = l["n"] + sum(x["n"] for x in rows if x["id"] in self.db.list_descendants(l["id"]) and x["id"] != l["id"])
+                it = self._leaf(parent_item, f"{l['name']} ({total})", "list", l["id"])
+                it.setFlags(it.flags() | Qt.ItemIsDropEnabled)
+                items[l["id"]] = it
+                add(it, l["id"])
+                it.setExpanded(l["id"] in expanded or not expanded)
+        add(lists, None)
+
+        for i in range(self.topLevelItemCount()):
+            self.topLevelItem(i).setExpanded(True)
         self.blockSignals(False)
         self._select(cur)
+
+    def _expanded_lists(self) -> set[int]:
+        out = set()
+        def walk(it):
+            for j in range(it.childCount()):
+                ch = it.child(j)
+                if ch.data(0, KIND) == "list" and ch.isExpanded():
+                    out.add(ch.data(0, VALUE))
+                walk(ch)
+        for i in range(self.topLevelItemCount()):
+            walk(self.topLevelItem(i))
+        return out
 
     def _section(self, title: str) -> QTreeWidgetItem:
         it = QTreeWidgetItem(self, [title])
@@ -69,17 +101,25 @@ class Sidebar(QTreeWidget):
         it = QTreeWidgetItem(parent, [text])
         it.setData(0, KIND, kind)
         it.setData(0, VALUE, value)
+        it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | (Qt.ItemIsDropEnabled if kind in ("tag", "list", "status") else Qt.NoItemFlags))
         return it
+
+    def _iter_leaves(self):
+        def walk(it):
+            for j in range(it.childCount()):
+                ch = it.child(j)
+                if ch.data(0, KIND):
+                    yield ch
+                yield from walk(ch)
+        for i in range(self.topLevelItemCount()):
+            yield from walk(self.topLevelItem(i))
 
     def _select(self, sel: tuple[str, object] | None) -> None:
         kind, value = sel or ("all", None)
-        for i in range(self.topLevelItemCount()):
-            sec = self.topLevelItem(i)
-            for j in range(sec.childCount()):
-                it = sec.child(j)
-                if it.data(0, KIND) == kind and it.data(0, VALUE) == value:
-                    self.setCurrentItem(it)
-                    return
+        for it in self._iter_leaves():
+            if it.data(0, KIND) == kind and it.data(0, VALUE) == value:
+                self.setCurrentItem(it)
+                return
         if self.topLevelItemCount() and self.topLevelItem(0).childCount():
             self.setCurrentItem(self.topLevelItem(0).child(0))
 
@@ -93,14 +133,36 @@ class Sidebar(QTreeWidget):
         if cur and cur.data(0, KIND):
             self.selection_changed.emit(cur.data(0, KIND), cur.data(0, VALUE))
 
+    # -------------------------------------------------------- drag & drop
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat("application/x-paperdesk-ids"):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        if it and it.data(0, KIND) in ("tag", "list", "status") and e.mimeData().hasFormat("application/x-paperdesk-ids"):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        if not it or not e.mimeData().hasFormat("application/x-paperdesk-ids"):
+            return
+        ids = [int(x) for x in bytes(e.mimeData().data("application/x-paperdesk-ids")).decode().split(",") if x]
+        self.papers_dropped.emit(it.data(0, KIND), it.data(0, VALUE), ids)
+        e.acceptProposedAction()
+
     # ------------------------------------------------------------- actions
-    def new_list(self) -> None:
-        name, ok = QInputDialog.getText(self, "New reading list", "Name:")
+    def new_list(self, parent_id: int | None = None) -> None:
+        name, ok = QInputDialog.getText(self, "New collection", "Name:")
         if ok and name.strip():
             try:
-                lid = self.db.create_list(name)
+                lid = self.db.create_list(name, parent_id=parent_id)
             except Exception:
-                QMessageBox.warning(self, "Reading list", "A list with that name already exists.")
+                QMessageBox.warning(self, "Collection", "A collection with that name already exists.")
                 return
             self.data_changed.emit()
             self.refresh(("list", lid))
@@ -112,26 +174,38 @@ class Sidebar(QTreeWidget):
         kind, value = it.data(0, KIND), it.data(0, VALUE)
         menu = QMenu(self)
         if kind == "list":
-            menu.addAction(QAction("Rename list…", self, triggered=lambda: self._rename_list(value)))
-            menu.addAction(QAction("Delete list", self, triggered=lambda: self._delete_list(value, it.text(0))))
+            menu.addAction(QAction("New sub-collection…", self, triggered=lambda: self.new_list(value)))
+            menu.addAction(QAction("Rename…", self, triggered=lambda: self._rename_list(value)))
+            mv = menu.addMenu("Move under")
+            mv.addAction(QAction("(top level)", self, triggered=lambda: self._move_list(value, None)))
+            for l in self.db.list_tree():
+                if l["id"] != value and l["id"] not in self.db.list_descendants(value):
+                    mv.addAction(QAction(l["name"], self, triggered=lambda _, t=l["id"]: self._move_list(value, t)))
+            menu.addSeparator()
+            menu.addAction(QAction("Delete collection", self, triggered=lambda: self._delete_list(value, it.text(0))))
         elif kind == "tag":
-            tid = it.data(0, Qt.UserRole + 2)
+            tid = it.data(0, EXTRA)
             menu.addAction(QAction("Rename tag…", self, triggered=lambda: self._rename_tag(tid, value)))
             menu.addAction(QAction("Delete tag", self, triggered=lambda: self._delete_tag(tid, value)))
-        elif it.text(0) == "READING LISTS" or kind in ("all", "status"):
-            menu.addAction(QAction("New reading list…", self, triggered=self.new_list))
-        if menu.actions():
-            menu.exec(self.viewport().mapToGlobal(pos))
+        else:
+            menu.addAction(QAction("New collection…", self, triggered=lambda: self.new_list(None)))
+        menu.exec(self.viewport().mapToGlobal(pos))
+
+    def _move_list(self, lid, parent):
+        self.db.set_list_parent(lid, parent)
+        self.data_changed.emit()
+        self.refresh(("list", lid))
 
     def _rename_list(self, lid):
-        name, ok = QInputDialog.getText(self, "Rename list", "Name:")
+        cur = next((l["name"] for l in self.db.all_lists() if l["id"] == lid), "")
+        name, ok = QInputDialog.getText(self, "Rename collection", "Name:", text=cur)
         if ok and name.strip():
             self.db.rename_list(lid, name)
             self.data_changed.emit()
             self.refresh(("list", lid))
 
     def _delete_list(self, lid, label):
-        if QMessageBox.question(self, "Delete list", f"Delete '{label}'? Papers stay in the library.") == QMessageBox.Yes:
+        if QMessageBox.question(self, "Delete collection", f"Delete '{label}' and its sub-collections? Papers stay in the library.") == QMessageBox.Yes:
             self.db.delete_list(lid)
             self.data_changed.emit()
             self.refresh(("all", None))
