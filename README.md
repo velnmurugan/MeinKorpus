@@ -7,7 +7,7 @@ full-text search, and BibTeX export.
 **No network access.** The app contains no networking code (enforced by a test), talks to no
 server, and phones nothing home. Everything is stored in one folder you own.
 
-## Features (v0.1)
+## Features (v0.2)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -19,8 +19,17 @@ server, and phones nothing home. Everything is stored in one folder you own.
 - Reading lists (collections). Right-click a paper → *Add to reading list*. Importing while a
   list is selected adds the papers to that list.
 - Summary and Notes tabs (Markdown text, auto-saved).
-- Built-in PDF reader: page navigation, zoom, find-in-PDF, remembers your last page.
-- Highlights / page notes: paste a passage or write a note anchored to the current page.
+- Built-in PDF reader (own renderer): page navigation, zoom (Ctrl+wheel), find-in-PDF with hit
+  count, remembers your last page.
+- **Select** text by dragging (double-click = word), Ctrl+C copies.
+- **Highlighter** tool (H): drag over text → colored highlight stored with its exact position and
+  drawn back on the page. Five colors. Click a highlight to select it, double-click in the list
+  to add a comment.
+- **Sticky notes** (N): click anywhere on a page to leave a note.
+- Split reader: PDF on the left, *Highlights & notes* list and a live *Reading notes* editor on
+  the right (same text as the Notes tab — edits sync both ways). "Insert selection" drops the
+  selected passage into the notes as a quote with page number.
+- Tag picker: chips with ×, autocomplete per token, and a ▾ dropdown listing all existing tags.
 - Full-text search across title, authors, venue, abstract, summary, notes (SQLite FTS5).
 - Export: BibTeX (selection or current view), Markdown notes per paper (incl. highlights).
 
@@ -78,11 +87,14 @@ python -m pytest tests -q
 | Export BibTeX          | Ctrl+E         |
 | Remove                 | Delete         |
 | Reader: prev/next page | PgUp / PgDown  |
+| Reader: select / highlighter / note tool | V / H / N |
+| Reader: highlight current selection | Ctrl+H |
+| Reader: insert selection into notes | Ctrl+Shift+Q |
+| Reader: zoom | Ctrl+wheel, Ctrl+/- |
 
 ## Roadmap
 
 - Local LLM (Ollama / Qwen) for summaries and Q&A over a paper — strictly `localhost`, opt-in.
-- Text selection → highlight directly in the reader.
 - Citation graph between papers in the library.
 - Import from Zotero/BibTeX files.
 
@@ -100,7 +112,9 @@ paperdesk/
   ui/sidebar.py     Library / Tags / Reading lists tree
   ui/paper_table.py paper table model + view
   ui/detail_pane.py metadata / summary / notes editor
-  ui/pdf_viewer.py  QtPdf reader + highlights
+  ui/pdf_view.py    annotatable page renderer (selection, highlights, notes)
+  ui/pdf_viewer.py  reader toolbar + split side panel
+  ui/tag_editor.py  tag chips / completer / dropdown
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py
 paperdesk.spec      PyInstaller build spec

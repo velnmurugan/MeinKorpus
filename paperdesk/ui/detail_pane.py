@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk.core.db import PRIORITY_LABELS, STATUS_LABELS, Database, Paper
-from paperdesk.ui.widgets import StarRating, TagLineEdit
+from paperdesk.ui.tag_editor import TagEditor
+from paperdesk.ui.widgets import StarRating
 
 
 class DetailPane(QWidget):
@@ -54,7 +55,7 @@ class DetailPane(QWidget):
         for k, v in PRIORITY_LABELS.items():
             self.priority.addItem(v, k)
         self.rating = StarRating()
-        self.tags = TagLineEdit()
+        self.tags = TagEditor()
         self.abstract = QPlainTextEdit()
         self.abstract.setMaximumHeight(160)
         self.file_label = QLabel()
@@ -73,8 +74,9 @@ class DetailPane(QWidget):
         form.addRow("Abstract", self.abstract)
         form.addRow("File", self.file_label)
 
-        for w_ in (self.authors, self.venue, self.doi, self.tags):
+        for w_ in (self.authors, self.venue, self.doi):
             w_.textChanged.connect(self._dirty)
+        self.tags.changed.connect(self._dirty)
         self.title.textChanged.connect(self._dirty)
         self.abstract.textChanged.connect(self._dirty)
         self.year.valueChanged.connect(self._dirty)
@@ -105,8 +107,8 @@ class DetailPane(QWidget):
         return w
 
     # ----------------------------------------------------------- data
-    def set_known_tags(self, names: list[str]) -> None:
-        self.tags.set_known_tags(names)
+    def set_known_tags(self, tags: list[tuple[str, str]]) -> None:
+        self.tags.set_known_tags(tags)
 
     def load(self, paper: Paper | None) -> None:
         if self._timer.isActive():
@@ -157,6 +159,14 @@ class DetailPane(QWidget):
         self.db.set_tags(pid, self.tags.tags())
         self.paper = self.db.get_paper(pid)
         self.paper_saved.emit(pid)
+
+    def set_notes_external(self, pid: int, text: str) -> None:
+        """Reader changed the notes; mirror without triggering a save."""
+        if self.paper and self.paper.id == pid and self.notes.toPlainText() != text:
+            self._loading = True
+            self.notes.setPlainText(text)
+            self._loading = False
+            self.paper = self.db.get_paper(pid)
 
     def flush(self) -> None:
         if self._timer.isActive():

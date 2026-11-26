@@ -60,6 +60,11 @@ def test_roundtrip(tmp_path: Path):
     bib = library.to_bibtex(db.list_papers())
     assert "@article{" in bib and "Lovelace" in bib and "keywords = {RAG, tutor}" in bib
 
+    # highlights with rects + migration-safe columns
+    hid = db.add_highlight(p.id, 0, "quote", comment="c", rects=[[1, 2, 3, 4]])
+    h = db.highlights_of(p.id)[0]
+    assert h["id"] == hid and h["rects"] == [[1, 2, 3, 4]] and h["kind"] == "highlight"
+
     # removal deletes file
     path = p.abs_path
     library.remove_paper(db, p.id)

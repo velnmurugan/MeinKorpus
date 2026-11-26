@@ -48,6 +48,7 @@ class MainWindow(QMainWindow):
         self.right = QTabWidget()
         self.right.addTab(self.details, "Details")
         self.right.addTab(self.viewer, "Read PDF")
+        self.right.currentChanged.connect(self._on_right_tab)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.sidebar)
@@ -56,6 +57,8 @@ class MainWindow(QMainWindow):
         split.setSizes([210, 620, 570])
         split.setStretchFactor(1, 2)
         split.setStretchFactor(2, 2)
+        self.split = split
+        self._browse_sizes: list[int] | None = None
         self.setCentralWidget(split)
         self.setStatusBar(QStatusBar())
 
@@ -69,6 +72,8 @@ class MainWindow(QMainWindow):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.details.paper_saved.connect(self._after_save)
+        self.viewer.notes_changed.connect(self.details.set_notes_external)
+        self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
 
         self._refresh_all()
         self._status(f"Library: {paths.library_dir()}")
@@ -192,19 +197,32 @@ class MainWindow(QMainWindow):
 
     def _refresh_all(self, keep_id: int | None = None):
         self.sidebar.refresh()
-        self.details.set_known_tags([t["name"] for t in self.db.all_tags()])
+        self.details.set_known_tags([(t["name"], t["color"]) for t in self.db.all_tags()])
         self._apply_filter()
         if keep_id is not None:
             self.table.reload(keep_id)
 
     def _after_save(self, pid: int):
         self.sidebar.refresh()
-        self.details.set_known_tags([t["name"] for t in self.db.all_tags()])
+        self.details.set_known_tags([(t["name"], t["color"]) for t in self.db.all_tags()])
         self.table.reload(pid)
 
     def _on_paper(self, paper: Paper | None):
         self.details.load(paper)
         self.viewer.load(paper)
+
+    def _on_right_tab(self, idx: int):
+        self.details.flush()
+        self.viewer.flush()
+        sizes = self.split.sizes()
+        total = sum(sizes)
+        if self.right.widget(idx) is self.viewer:
+            if self._browse_sizes is None:
+                self._browse_sizes = sizes
+            self.split.setSizes([sizes[0], max(260, int(total * 0.22)), total - sizes[0] - max(260, int(total * 0.22))])
+        elif self._browse_sizes:
+            self.split.setSizes(self._browse_sizes)
+            self._browse_sizes = None
 
     def _open_reader(self, paper: Paper | None):
         if paper:
@@ -314,6 +332,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.details.flush()
+        self.viewer.flush()
         self.viewer.load(None)
         self.db.close()
         super().closeEvent(e)

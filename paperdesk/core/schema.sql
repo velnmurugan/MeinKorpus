@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS highlights (
     text       TEXT NOT NULL,
     comment    TEXT NOT NULL DEFAULT '',
     color      TEXT NOT NULL DEFAULT '#ffe066',
+    kind       TEXT NOT NULL DEFAULT 'highlight',   -- 'highlight' | 'note'
+    rects      TEXT NOT NULL DEFAULT '[]',          -- JSON [[x,y,w,h], ...] in PDF points (origin top-left)
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

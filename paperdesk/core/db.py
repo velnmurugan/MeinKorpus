@@ -66,7 +66,16 @@ class Database:
     def _init_schema(self) -> None:
         sql = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
         self.conn.executescript(sql)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after v0.1 to existing databases."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(highlights)")}
+        if "kind" not in cols:
+            self.conn.execute("ALTER TABLE highlights ADD COLUMN kind TEXT NOT NULL DEFAULT 'highlight'")
+        if "rects" not in cols:
+            self.conn.execute("ALTER TABLE highlights ADD COLUMN rects TEXT NOT NULL DEFAULT '[]'")
 
     def close(self) -> None:
         self.conn.close()
@@ -247,16 +256,27 @@ class Database:
         return [r["list_id"] for r in self.conn.execute("SELECT list_id FROM list_papers WHERE paper_id = ?", (paper_id,))]
 
     # ------------------------------------------------------------- highlights
-    def add_highlight(self, paper_id: int, page: int, text: str, comment: str = "", color: str = "#ffe066") -> int:
+    def add_highlight(self, paper_id: int, page: int, text: str, comment: str = "", color: str = "#ffe066",
+                      kind: str = "highlight", rects: list | None = None) -> int:
+        import json
         cur = self.conn.execute(
-            "INSERT INTO highlights (paper_id, page, text, comment, color) VALUES (?, ?, ?, ?, ?)",
-            (paper_id, page, text, comment, color),
+            "INSERT INTO highlights (paper_id, page, text, comment, color, kind, rects) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (paper_id, page, text, comment, color, kind, json.dumps(rects or [])),
         )
         self.conn.commit()
         return cur.lastrowid
 
     def highlights_of(self, paper_id: int) -> list[dict]:
-        return [dict(r) for r in self.conn.execute("SELECT * FROM highlights WHERE paper_id = ? ORDER BY page, id", (paper_id,))]
+        import json
+        out = []
+        for r in self.conn.execute("SELECT * FROM highlights WHERE paper_id = ? ORDER BY page, id", (paper_id,)):
+            d = dict(r)
+            try:
+                d["rects"] = json.loads(d.get("rects") or "[]")
+            except ValueError:
+                d["rects"] = []
+            out.append(d)
+        return out
 
     def update_highlight(self, hl_id: int, **fields) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)

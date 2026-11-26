@@ -107,6 +107,8 @@ class PaperTable(QTableView):
         self.setColumnHidden(C_ADDED, True)  # toggle via header context menu
         hh.setContextMenuPolicy(Qt.CustomContextMenu)
         hh.customContextMenuRequested.connect(self._header_menu)
+        self.selectionModel().currentRowChanged.connect(self._on_row)
+        self.doubleClicked.connect(lambda ix: self.open_requested.emit(self.model_.paper_at(ix.row())))
 
     def _header_menu(self, pos):
         from PySide6.QtWidgets import QMenu
@@ -117,8 +119,6 @@ class PaperTable(QTableView):
             a.toggled.connect(lambda on, col=c: self.setColumnHidden(col, not on))
             m.addAction(a)
         m.exec(self.horizontalHeader().mapToGlobal(pos))
-        self.selectionModel().currentRowChanged.connect(self._on_row)
-        self.doubleClicked.connect(lambda ix: self.open_requested.emit(self.model_.paper_at(ix.row())))
 
     def reload(self, keep_id: int | None = None) -> None:
         cur = keep_id if keep_id is not None else (self.current_paper().id if self.current_paper() else None)

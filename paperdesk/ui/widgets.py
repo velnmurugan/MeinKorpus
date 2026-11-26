@@ -4,34 +4,8 @@ from __future__ import annotations
 from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCompleter, QHBoxLayout, QLabel, QLineEdit, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget,
+    QHBoxLayout, QLabel, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget,
 )
-
-
-class TagLineEdit(QLineEdit):
-    """Comma-separated tag editor with completion from existing tags."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setPlaceholderText("tags, comma separated")
-        self._completer = QCompleter([], self)
-        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
-        self.setCompleter(self._completer)
-
-    def set_known_tags(self, names: list[str]) -> None:
-        self._completer.setModel(QStringListModel(names, self._completer))
-
-    def tags(self) -> list[str]:
-        seen, out = set(), []
-        for t in self.text().split(","):
-            t = t.strip()
-            if t and t.lower() not in seen:
-                seen.add(t.lower())
-                out.append(t)
-        return out
-
-    def set_tags(self, names: list[str]) -> None:
-        self.setText(", ".join(names))
 
 
 class StarRating(QWidget):
