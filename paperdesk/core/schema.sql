@@ -1,0 +1,88 @@
+-- PaperDesk schema. SQLite only; no external services.
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS papers (
+    id          INTEGER PRIMARY KEY,
+    title       TEXT NOT NULL,
+    authors     TEXT NOT NULL DEFAULT '',      -- "Last, First; Last, First"
+    year        INTEGER,
+    venue       TEXT NOT NULL DEFAULT '',
+    doi         TEXT NOT NULL DEFAULT '',
+    abstract    TEXT NOT NULL DEFAULT '',
+    file_path   TEXT NOT NULL,                 -- relative to library dir
+    file_sha256 TEXT NOT NULL UNIQUE,
+    page_count  INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'to_read'  CHECK (status IN ('to_read','reading','read')),
+    priority    INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 3),
+    rating      INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+    summary     TEXT NOT NULL DEFAULT '',      -- markdown, user-written summary
+    notes       TEXT NOT NULL DEFAULT '',      -- markdown, free notes
+    last_page   INTEGER NOT NULL DEFAULT 0,    -- resume reading position
+    added_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    read_at     TEXT,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL DEFAULT '#8884d8'
+);
+
+CREATE TABLE IF NOT EXISTS paper_tags (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    tag_id   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
+    PRIMARY KEY (paper_id, tag_id)
+);
+
+-- Reading lists (collections). A paper can be in many lists.
+CREATE TABLE IF NOT EXISTS lists (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS list_papers (
+    list_id  INTEGER NOT NULL REFERENCES lists(id)  ON DELETE CASCADE,
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (list_id, paper_id)
+);
+
+-- Highlights / annotations inside the PDF (page-anchored).
+CREATE TABLE IF NOT EXISTS highlights (
+    id         INTEGER PRIMARY KEY,
+    paper_id   INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    page       INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    comment    TEXT NOT NULL DEFAULT '',
+    color      TEXT NOT NULL DEFAULT '#ffe066',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Full-text search over metadata + notes.
+CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
+    title, authors, venue, abstract, summary, notes,
+    content='papers', content_rowid='id', tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS papers_ai AFTER INSERT ON papers BEGIN
+    INSERT INTO papers_fts(rowid, title, authors, venue, abstract, summary, notes)
+    VALUES (new.id, new.title, new.authors, new.venue, new.abstract, new.summary, new.notes);
+END;
+CREATE TRIGGER IF NOT EXISTS papers_ad AFTER DELETE ON papers BEGIN
+    INSERT INTO papers_fts(papers_fts, rowid, title, authors, venue, abstract, summary, notes)
+    VALUES ('delete', old.id, old.title, old.authors, old.venue, old.abstract, old.summary, old.notes);
+END;
+CREATE TRIGGER IF NOT EXISTS papers_au AFTER UPDATE ON papers BEGIN
+    INSERT INTO papers_fts(papers_fts, rowid, title, authors, venue, abstract, summary, notes)
+    VALUES ('delete', old.id, old.title, old.authors, old.venue, old.abstract, old.summary, old.notes);
+    INSERT INTO papers_fts(rowid, title, authors, venue, abstract, summary, notes)
+    VALUES (new.id, new.title, new.authors, new.venue, new.abstract, new.summary, new.notes);
+END;
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

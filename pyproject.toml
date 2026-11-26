@@ -1,0 +1,22 @@
+[project]
+name = "paperdesk"
+version = "0.1.0"
+description = "Offline desktop paper library: PDFs, tags, reading lists, notes. No network access."
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+    "pypdf>=4.0",
+]
+
+[project.scripts]
+paperdesk = "paperdesk.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["paperdesk*"]
+
+[tool.setuptools.package-data]
+paperdesk = ["core/schema.sql"]
