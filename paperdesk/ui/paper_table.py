@@ -5,11 +5,11 @@ from PySide6.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QSortFil
 from PySide6.QtGui import QAction, QColor, QDrag, QFont
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
 
-from paperdesk.core.db import PRIORITY_LABELS, STATUS_LABELS, Database, Paper
+from paperdesk.core.db import FACETS, PRIORITY_LABELS, STATUS_LABELS, Database, Paper
 from paperdesk.ui.widgets import TagChipDelegate
 
-COLS = ["", "Title", "Authors", "Year", "Venue", "Status", "Priority", "Rating", "Tags", "Cited by", "Pages", "Added", "Read"]
-(C_DOT, C_TITLE, C_AUTHORS, C_YEAR, C_VENUE, C_STATUS, C_PRIO, C_RATING, C_TAGS, C_CITED, C_PAGES, C_ADDED, C_READ) = range(13)
+COLS = ["", "Title", "Authors", "Year", "Venue", "Status", "Depth", "Priority", "Rating", "Tags", "Cited by", "Pages", "Added", "Read"]
+(C_DOT, C_TITLE, C_AUTHORS, C_YEAR, C_VENUE, C_STATUS, C_DEPTH, C_PRIO, C_RATING, C_TAGS, C_CITED, C_PAGES, C_ADDED, C_READ) = range(14)
 DEFAULT_HIDDEN = {C_VENUE, C_PAGES, C_READ}
 STATUS_COLORS = {"to_read": "#9e9e9e", "reading": "#ff9800", "read": "#4caf50"}
 SORT_ROLE = Qt.UserRole + 5
@@ -23,12 +23,14 @@ class PaperModel(QAbstractTableModel):
         self.papers: list[Paper] = []
         self.tag_colors: dict[str, str] = {}
         self.cited: dict[int, int] = {}
+        self.facets: dict[int, dict[str, int]] = {}
         self.filter: dict = {}
 
     def reload(self) -> None:
         self.beginResetModel()
         self.tag_colors = {t["name"]: t["color"] for t in self.db.all_tags()}
         self.cited = self.db.cited_by_counts()
+        self.facets = self.db.facet_counts_all()
         self.papers = self.db.list_papers(**self.filter)
         self.endResetModel()
 
@@ -71,6 +73,9 @@ class PaperModel(QAbstractTableModel):
                 return PRIORITY_LABELS.get(p.priority, "")
             if c == C_RATING:
                 return "★" * p.rating
+            if c == C_DEPTH:
+                fc = self.facets.get(p.id, {})
+                return "".join("●" if fc.get(k) else "○" for k in FACETS)
             if c == C_CITED:
                 n = self.cited.get(p.id, 0)
                 return str(n) if n else ""
@@ -84,6 +89,7 @@ class PaperModel(QAbstractTableModel):
             return {C_DOT: p.status, C_TITLE: p.title.lower(), C_AUTHORS: p.authors.lower(), C_YEAR: p.year or 0,
                     C_VENUE: p.venue.lower(), C_STATUS: list(STATUS_LABELS).index(p.status), C_PRIO: p.priority,
                     C_RATING: p.rating, C_TAGS: ", ".join(p.tags).lower(), C_CITED: self.cited.get(p.id, 0),
+                    C_DEPTH: sum(1 for k in FACETS if self.facets.get(p.id, {}).get(k)),
                     C_PAGES: p.page_count, C_ADDED: p.added_at, C_READ: p.read_at or ""}[c]
         if role == Qt.UserRole and c == C_TAGS:
             return [(t, self.tag_colors.get(t, "#999")) for t in p.tags]
@@ -101,10 +107,16 @@ class PaperModel(QAbstractTableModel):
             f.setBold(p.status == "to_read")
             f.setItalic(not p.file_path)
             return f
+        if role == Qt.ToolTipRole and c == C_DEPTH:
+            fc = self.facets.get(p.id, {})
+            return "Reading depth — facets with at least one highlight:\n" + "\n".join(
+                f"{'●' if fc.get(k) else '○'} {FACETS[k][0]} ({fc.get(k, 0)})" for k in FACETS)
+        if role == Qt.ForegroundRole and c == C_DEPTH:
+            return QColor("#2f6fdb")
         if role == Qt.ToolTipRole and c in (C_TITLE, C_AUTHORS, C_DOT):
             pdf = "" if p.file_path else "\n(no PDF attached — right-click → Attach PDF)"
             return f"{p.title}\n{p.authors}\n{p.venue} {p.year or ''}{pdf}\n\n{p.abstract[:500]}"
-        if role == Qt.TextAlignmentRole and c in (C_YEAR, C_DOT, C_CITED, C_PAGES):
+        if role == Qt.TextAlignmentRole and c in (C_YEAR, C_DOT, C_CITED, C_PAGES, C_DEPTH):
             return Qt.AlignCenter
         return None
 
@@ -157,7 +169,7 @@ class PaperTable(QTableView):
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setMinimumSectionSize(22)
         hh.setSectionsMovable(True)
-        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_PRIO, 60),
+        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_DEPTH, 62), (C_PRIO, 60),
                      (C_RATING, 62), (C_TAGS, 150), (C_CITED, 60), (C_PAGES, 48), (C_ADDED, 80), (C_READ, 80)):
             self.setColumnWidth(c, w)
         for c in DEFAULT_HIDDEN:

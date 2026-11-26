@@ -7,7 +7,7 @@ full-text search, and BibTeX export.
 **No network access.** The app contains no networking code (enforced by a test), talks to no
 server, and phones nothing home. Everything is stored in one folder you own.
 
-## Features (v0.4)
+## Features (v0.5)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -40,6 +40,26 @@ server, and phones nothing home. Everything is stored in one folder you own.
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Semantic highlight facets** (keys 1–5 in the reader; based on Scim's faceted highlights and argumentative
+  zoning): *1 Finding/claim* (yellow), *2 Method/data* (green), *3 Concept/definition* (blue),
+  *4 Critique/question* (red), *5 Relevant to me/quote* (purple); "Plain" keeps free colours. Facets drive:
+  - *Review* tab: "↓ from N highlights" inserts the matching facet highlights as a draft into the review field
+    (finding → Key findings, method → Method & design / Sample, concept → Theory, critique → Limitations,
+    relevant → Relevance / Quotes). *Summary*: "Draft from highlights" gives a facet-grouped start.
+  - *Depth* column in the table: ●○●○○ = which facets have at least one highlight (reading depth, not just status).
+  - Collection *Glossary* (concept highlights across papers, term = highlight comment) and *Open questions*
+    (critique highlights → "Insert all as Gap bullet list").
+  - Evidence pane can group by facet.
+- **Own-words nudge**: highlights are raw material (learning-science evidence); the reader and the Summary tab tell
+  you when you have many highlights without comments or no summary.
+- **Self-test questions + spaced review**: per paper (*Self-test* tab, or right-click a highlight → "Make
+  self-test question"; "Suggest from highlights" uses finding highlights). *⟳ Review due* in the sidebar runs a
+  review session (Space = reveal, 1–4 = again/hard/good/easy; SM-2 scheduling). Retrieval practice instead of rereading.
+- **Citation context**: auto-detected "cites" links store the sentence in which the paper is cited; shown in *Related*.
+- **Warrants**: each claim↔paper link carries a warrant (why the evidence bears on the claim); exported with the claims table.
+- **PDF outline** panel in the reader (O) from the PDF's bookmarks.
+- **Reading log**: sessions per paper (time, pages, highlights) in Info; weekly stats in the status bar.
+- **Memos** per collection — a dated literature-review diary.
 - **Collection workspace** (select a collection → *Collection* tab):
   - *Synthesis* — Markdown notes for the theme/chapter. Type `@` to cite a paper → `[@doe2024hint]`
     (pandoc syntax; `[@key, p. 4]`, `[-@key]` for year only). Ctrl+P preview resolves to (Doe et al., 2024).
@@ -135,6 +155,14 @@ python -m pytest tests -q
 | Import references file | Ctrl+Alt+I |
 | Show graph | Ctrl+G |
 | Notes: preview with resolved citations | Ctrl+P |
+| Reader: facet highlighters | 1 2 3 4 5 (H = plain) |
+| Reader: outline | O |
+| Review due questions | Ctrl+Shift+V |
+
+## Research grounding
+
+Design principles and the literature behind them (active reading, Semantic Reader project, sensemaking/synthesis,
+argument mapping, LLM-reading risks) are documented in the project doc `PaperDesk_Forschungsgrundlage.md`.
 
 ## Roadmap
 
@@ -164,7 +192,8 @@ paperdesk/
   ui/tag_editor.py  tag chips / completer / dropdown
   ui/graph_view.py  citation / relation graph
   ui/cite_editor.py Markdown editor with @-citation completion + preview
-  ui/collection_pane.py synthesis / evidence / claims / matrix workspace
+  ui/collection_pane.py synthesis / evidence / claims / matrix / glossary / open questions / memos
+  ui/review_dialog.py spaced review of self-test questions
   core/notes.py     citation resolution, templates, chapter bundle
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py

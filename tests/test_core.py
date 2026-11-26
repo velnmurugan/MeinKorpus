@@ -155,6 +155,43 @@ def test_notes_features(tmp_path: Path):
     db.close()
 
 
+def test_v05_features(tmp_path: Path):
+    from paperdesk.core import citations, notes
+    from paperdesk.core.db import FACETS
+    db = Database(tmp_path / "v5.sqlite3")
+    a = library.add_reference(db, title="Hint Ladders in Tutoring Systems", authors="Doe, Jane", year=2022)
+    b = library.add_reference(db, title="Follow-up Study on Ladders", authors="Roe, Max", year=2024)
+    # facets + drafts
+    h1 = db.add_highlight(a, 0, "ladders raise persistence by 12%", facet="finding")
+    db.add_highlight(a, 1, "n = 40 students, pre-post", facet="method")
+    db.add_highlight(a, 1, "scaffold: temporary support", comment="scaffold", facet="concept")
+    assert db.facet_counts(a) == {"finding": 1, "method": 1, "concept": 1}
+    assert db.facet_counts_all()[a]["method"] == 1
+    assert "(p. 1)" in notes.facet_draft(db, a, "finding") and "## Method / data" in notes.summary_draft(db, a)
+    # citation context
+    db.update_paper(b, file_path="x.pdf")
+    db.store_text(b, ["We build on hint ladders (Doe, 2022) which raised persistence.", "References\nDoe, J. (2022). Hint Ladders in Tutoring Systems."])
+    assert citations.detect(db) == 1
+    assert "Doe, 2022" in db.links_of(a)[0]["context"]
+    # questions + SM-2 scheduling
+    q = db.add_question(a, "Effect size?", "12%", source_hl=h1)
+    assert db.due_count() == 1
+    db.review_question(q, 2)
+    assert db.due_count() == 0 and db.questions_of(a)[0]["reps"] == 1
+    db.review_question(q, 0)
+    assert db.questions_of(a)[0]["reps"] == 0 and db.questions_of(a)[0]["interval"] == 1
+    # sessions
+    sid = db.start_session(a, 0)
+    db.end_session(sid, 5, 2)
+    assert db.sessions_of(a)[0]["highlights"] == 2 and db.reading_stats()["papers_7d"] == 1
+    # memos
+    lid = db.create_list("Theme")
+    db.add_memo(lid, "first thought")
+    assert db.memos_of(lid)[0]["text"] == "first thought"
+    assert set(FACETS) == {"finding", "method", "concept", "critique", "relevant"}
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast

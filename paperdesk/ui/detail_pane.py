@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from paperdesk.core.db import PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
+from paperdesk.core.db import FACETS, PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
 from paperdesk.core import notes as notes_core
 from paperdesk.ui.cite_editor import CiteTextEdit
 from paperdesk.ui.tag_editor import TagEditor
@@ -40,6 +40,7 @@ class DetailPane(QWidget):
         self.tabs.addTab(self._build_text("notes"), "Notes")
         self.tabs.addTab(self._build_review(), "Review")
         self.tabs.addTab(self._build_related(), "Related")
+        self.tabs.addTab(self._build_selftest(), "Self-test")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.tabs)
@@ -146,6 +147,15 @@ class DetailPane(QWidget):
             tpl.setToolTip("Structured summary template: contribution, RQ, method, findings, critique, relevance")
             tpl.clicked.connect(lambda: edit.insert_at_cursor(notes_core.SUMMARY_TEMPLATE))
             head.addWidget(tpl)
+            self.btn_draft = QToolButton()
+            self.btn_draft.setText("Draft from highlights")
+            self.btn_draft.setToolTip("Insert your facet highlights grouped as a draft (finding / method / concept / critique / relevant)")
+            self.btn_draft.clicked.connect(lambda: edit.insert_at_cursor(notes_core.summary_draft(self.db, self.paper.id)) if self.paper else None)
+            head.addWidget(self.btn_draft)
+            self.nudge = QLabel("")
+            self.nudge.setObjectName("muted")
+            self.nudge.setWordWrap(True)
+            lay.addWidget(self.nudge)
         lay.addLayout(head)
         lay.addWidget(edit)
         return w
@@ -179,13 +189,39 @@ class DetailPane(QWidget):
         while self.review_form.rowCount():
             self.review_form.removeRow(0)
         self._field_edits = {}
+        feeds = {f: k for k, (_l, _c, fields) in FACETS.items() for f in fields}
+        self._field_facet_btns: dict[str, QToolButton] = {}
         for name in self.db.review_fields():
             e = QPlainTextEdit()
             e.setMaximumHeight(72)
             e.setPlaceholderText("…")
             e.textChanged.connect(self._dirty)
             self._field_edits[name] = e
-            self.review_form.addRow(name.replace('&', '&&'), e)
+            if name in feeds:
+                box = QWidget()
+                bl = QVBoxLayout(box)
+                bl.setContentsMargins(0, 0, 0, 0)
+                bl.setSpacing(2)
+                bl.addWidget(e)
+                btn = QToolButton()
+                btn.setText("↓ from highlights")
+                btn.setToolTip(f"Insert your '{FACETS[feeds[name]][0]}' highlights as a draft")
+                btn.clicked.connect(lambda _=False, n=name, k=feeds[name]: self._fill_from_facet(n, k))
+                bl.addWidget(btn, alignment=Qt.AlignRight)
+                self._field_facet_btns[name] = btn
+                self.review_form.addRow(name.replace('&', '&&'), box)
+            else:
+                self.review_form.addRow(name.replace('&', '&&'), e)
+
+    def _fill_from_facet(self, field: str, facet: str) -> None:
+        if not self.paper:
+            return
+        d = notes_core.facet_draft(self.db, self.paper.id, facet)
+        if not d:
+            return
+        e = self._field_edits[field]
+        cur = e.toPlainText()
+        e.setPlainText((cur.rstrip() + "\n" if cur.strip() else "") + d.rstrip())
 
     def _edit_fields(self):
         dlg = QDialog(self)
@@ -236,6 +272,87 @@ class DetailPane(QWidget):
         lay.addLayout(row)
         return w
 
+    def _build_selftest(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        hint = QLabel("Retrieval practice beats rereading. Write questions whose answers you should be able to give about this paper "
+                      "(or make them from highlights in the reader). Due questions appear under 'Review due' in the sidebar.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.qlist = QListWidget()
+        self.qlist.setWordWrap(True)
+        self.qlist.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.qlist.customContextMenuRequested.connect(self._q_menu)
+        self.qlist.itemDoubleClicked.connect(lambda it: self._edit_question(it.data(Qt.UserRole)))
+        lay.addWidget(self.qlist, 1)
+        row = QHBoxLayout()
+        add = QPushButton("＋ New question")
+        add.clicked.connect(self._new_question)
+        auto = QPushButton("Suggest from highlights")
+        auto.setToolTip("One question per 'finding' highlight, answer = the highlight")
+        auto.clicked.connect(self._suggest_questions)
+        row.addWidget(add)
+        row.addWidget(auto)
+        row.addStretch()
+        lay.addLayout(row)
+        return w
+
+    def reload_questions(self):
+        self.qlist.clear()
+        if not self.paper:
+            return
+        for q in self.db.questions_of(self.paper.id):
+            due = q["due"]
+            it = QListWidgetItem(f"{q['question']}\n   → {q['answer'][:120] if q['answer'] else '(no answer)'}\n   due {due} · reviewed {q['reps']}×")
+            it.setData(Qt.UserRole, q)
+            self.qlist.addItem(it)
+
+    def _new_question(self):
+        if not self.paper:
+            return
+        q, ok = QInputDialog.getText(self, "New question", "Question:")
+        if not ok or not q.strip():
+            return
+        a, _ = QInputDialog.getMultiLineText(self, "Answer", "Answer (optional):")
+        self.db.add_question(self.paper.id, q, a)
+        self.reload_questions()
+
+    def _edit_question(self, q):
+        text, ok = QInputDialog.getText(self, "Edit question", "Question:", text=q["question"])
+        if not ok:
+            return
+        a, ok2 = QInputDialog.getMultiLineText(self, "Answer", "Answer:", q["answer"])
+        self.db.update_question(q["id"], question=text.strip() or q["question"], answer=a if ok2 else q["answer"])
+        self.reload_questions()
+
+    def _suggest_questions(self):
+        if not self.paper:
+            return
+        who = self.paper.first_author.split(",")[0] if self.paper.first_author else "the authors"
+        existing = {q["source_hl"] for q in self.db.questions_of(self.paper.id)}
+        n = 0
+        for h in self.db.highlights_by_facet(self.paper.id, "finding"):
+            if h["id"] in existing:
+                continue
+            words = " ".join(h["text"].split()[:6])
+            self.db.add_question(self.paper.id, f"What do {who} ({self.paper.year or 'n.d.'}) find regarding “{words}…”? (p. {h['page'] + 1})",
+                                 h["text"].strip(), source_hl=h["id"])
+            n += 1
+        self.reload_questions()
+
+    def _q_menu(self, pos):
+        it = self.qlist.itemAt(pos)
+        if not it:
+            return
+        q = it.data(Qt.UserRole)
+        m = QMenu(self)
+        m.addAction(QAction("Edit…", self, triggered=lambda: self._edit_question(q)))
+        m.addAction(QAction("Reset schedule", self, triggered=lambda: (self.db.update_question(q["id"], interval=1, reps=0, due=__import__("datetime").date.today().isoformat()), self.reload_questions())))
+        m.addAction(QAction("Delete", self, triggered=lambda: (self.db.delete_question(q["id"]), self.reload_questions())))
+        m.exec(self.qlist.viewport().mapToGlobal(pos))
+
     # ----------------------------------------------------------- data
     def set_known_tags(self, tags: list[tuple[str, str]]) -> None:
         self.tags.set_known_tags(tags)
@@ -277,7 +394,24 @@ class DetailPane(QWidget):
         vals = self.db.fields_of(paper.id)
         for name, e in self._field_edits.items():
             e.setPlainText(vals.get(name, ""))
+        counts = self.db.facet_counts(paper.id)
+        feeds = {f: k for k, (_l, _c, fields) in FACETS.items() for f in fields}
+        for name, btn in self._field_facet_btns.items():
+            n = counts.get(feeds[name], 0)
+            btn.setText(f"↓ from {n} highlight{'s' if n != 1 else ''}")
+            btn.setEnabled(n > 0)
+        total = sum(counts.values()) + len([h for h in self.db.highlights_of(paper.id) if not h.get("facet")])
+        if total and not paper.summary.strip():
+            self.nudge.setText(f"{total} highlights but no summary yet. Highlights are raw material — write what the paper means for you ('Draft from highlights' gives a grouped start).")
+        else:
+            self.nudge.setText("")
+        self.btn_draft.setEnabled(bool(counts))
+        sess = self.db.sessions_of(paper.id)
+        if sess:
+            mins = sum(int(x["minutes"] or 0) for x in sess)
+            self.file_label.setText(self.file_label.text() + f"\nReading log: {len(sess)} session(s), {mins} min, last {sess[0]['started'][:16]}")
         self.reload_links()
+        self.reload_questions()
         self._loading = False
 
     def reload_links(self):
@@ -289,7 +423,9 @@ class DetailPane(QWidget):
             label = RELATIONS.get(l["relation"], l["relation"])
             if l["direction"] == "in" and l["relation"] == "cites":
                 label = "cited by"
-            it = QListWidgetItem(f"{arrow} {label}: {l['other_title'][:90]}" + ("  (auto)" if l["auto"] else "") + (f"\n   {l['note']}" if l["note"] else ""))
+            ctx = l.get("context") or ""
+            it = QListWidgetItem(f"{arrow} {label}: {l['other_title'][:90]}" + ("  (auto)" if l["auto"] else "")
+                                 + (f"\n   {l['note']}" if l["note"] else "") + (f"\n   “…{ctx}…”" if ctx else ""))
             it.setData(Qt.UserRole, l)
             self.links.addItem(it)
         self.backlinks.clear()

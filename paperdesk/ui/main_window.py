@@ -18,6 +18,7 @@ from paperdesk.ui.detail_pane import DetailPane
 from paperdesk.ui.graph_view import GraphView
 from paperdesk.ui.paper_table import PaperTable
 from paperdesk.ui.pdf_viewer import PdfViewer
+from paperdesk.ui.review_dialog import ReviewDialog
 from paperdesk.ui.sidebar import Sidebar
 
 
@@ -114,7 +115,8 @@ class MainWindow(QMainWindow):
         self.graph.paper_activated.connect(self._jump_to)
 
         self._refresh_all()
-        self._status(f"Library: {paths.library_dir()}")
+        st = self.db.reading_stats()
+        self._status(f"Library: {paths.library_dir()}   ·   last 7 days: {st['sessions_7d']} reading sessions, {st['minutes_7d']} min, {st['papers_7d']} papers")
 
     # ------------------------------------------------------------ actions
     def _build_toolbar_and_menus(self):
@@ -194,6 +196,7 @@ class MainWindow(QMainWindow):
         v = m.addMenu("&View")
         v.addAction(self.a_find)
         v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
+        v.addAction(QAction("Review due questions…", self, triggered=self._review_due, shortcut=QKeySequence("Ctrl+Shift+V")))
         h = m.addMenu("&Help")
         h.addAction(self.a_about)
         self.addAction(self.a_find)
@@ -361,6 +364,10 @@ class MainWindow(QMainWindow):
         self.count_label.setText(f"{self.table.proxy.rowCount()} papers")
 
     def _on_sidebar(self, kind: str, value):
+        if kind == "review":
+            self.sidebar._select(("all", None))
+            self._review_due()
+            return
         self._apply_filter()
         if kind == "list":
             self.collection.load(value)
@@ -371,6 +378,13 @@ class MainWindow(QMainWindow):
             self.right.setTabEnabled(3, False)
             if self.right.currentWidget() is self.collection:
                 self.right.setCurrentWidget(self.details)
+
+    def _review_due(self):
+        self.details.flush()
+        ReviewDialog(self.db, self).exec()
+        self.sidebar.refresh()
+        if self.details.paper:
+            self.details.reload_questions()
 
     def _open_collection(self, list_id: int):
         self.sidebar._select(("list", list_id))
@@ -407,8 +421,12 @@ class MainWindow(QMainWindow):
 
     def _on_right_tab(self, idx: int):
         self.details.flush()
-        self.viewer.flush()
         self.collection.flush()
+        if self.right.widget(idx) is self.viewer:
+            self.viewer.flush()
+            self.viewer.start_session()
+        else:
+            self.viewer.hide_reader()
         sizes = self.split.sizes()
         total = sum(sizes)
         w = self.right.widget(idx)
@@ -435,6 +453,7 @@ class MainWindow(QMainWindow):
                 self._attach_pdf()
             return
         self.right.setCurrentWidget(self.viewer)
+        self.viewer.start_session()
         if paper.status == "to_read":
             self.db.update_paper(paper.id, status="reading")
             self._after_save(paper.id)
@@ -646,7 +665,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.details.flush()
-        self.viewer.flush()
+        self.viewer.hide_reader()
         self.collection.flush()
         self.viewer.load(None)
         self.db.close()

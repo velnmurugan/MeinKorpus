@@ -59,6 +59,25 @@ def cites(ref_text: str, target: Paper) -> bool:
     return False
 
 
+def citation_context(pages: list[str], target: Paper, max_len: int = 320) -> str:
+    """Sentence in the body text (before the reference list) where the target is cited, e.g. '... (Doe et al., 2024)'."""
+    full = "\n".join(pages)
+    m = list(_REF_HEADS.finditer(full))
+    body = full[:m[-1].start()] if m else full
+    ln = _last_name(target.authors)
+    if not ln or not target.year:
+        return ""
+    pat = re.compile(rf"{re.escape(ln)}[^.\n]{{0,60}}?{target.year}", re.I)
+    hit = pat.search(body)
+    if not hit:
+        return ""
+    start = max(body.rfind(". ", 0, hit.start()), body.rfind("\n", 0, hit.start()), 0)
+    end = body.find(". ", hit.end())
+    end = len(body) if end < 0 else end + 1
+    sent = re.sub(r"\s+", " ", body[start:end]).strip(" .\n") 
+    return sent[:max_len]
+
+
 def detect(db: Database, paper_ids: list[int] | None = None, progress=None) -> int:
     """Scan papers (all or given ids) for citations of other library papers. Returns new links count."""
     papers = db.list_papers()
@@ -73,13 +92,13 @@ def detect(db: Database, paper_ids: list[int] | None = None, progress=None) -> i
         if not pages:
             continue
         ref = reference_text(pages)
-        if len(ref) < 50:
+        if len(ref) < 20:
             continue
         for t in targets:
             if t.id == src.id or (src.id, t.id) in existing:
                 continue
             if cites(ref, t):
-                db.add_link(src.id, t.id, "cites", auto=True)
+                db.add_link(src.id, t.id, "cites", auto=True, context=citation_context(pages, t))
                 existing.add((src.id, t.id))
                 new += 1
     return new

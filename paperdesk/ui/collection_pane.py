@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk.core import notes
-from paperdesk.core.db import Database, Paper
+from paperdesk.core.db import FACETS, Database, Paper
 from paperdesk.ui.cite_editor import MarkdownNotes
 
 STANCES = {"supports": "supports", "contradicts": "contradicts", "mixed": "mixed / partial"}
@@ -34,6 +34,9 @@ class CollectionPane(QWidget):
         self.tabs.addTab(self._build_evidence(), "Evidence")
         self.tabs.addTab(self._build_claims(), "Claims")
         self.tabs.addTab(self._build_matrix(), "Matrix")
+        self.tabs.addTab(self._build_glossary(), "Glossary")
+        self.tabs.addTab(self._build_questions(), "Open questions")
+        self.tabs.addTab(self._build_memos(), "Memos")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.addWidget(self.header)
@@ -76,10 +79,16 @@ class CollectionPane(QWidget):
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
+        row = QHBoxLayout()
         self.ev_filter = QLineEdit()
         self.ev_filter.setPlaceholderText("filter evidence…")
         self.ev_filter.textChanged.connect(self._fill_evidence)
-        lay.addWidget(self.ev_filter)
+        self.ev_group = QComboBox()
+        self.ev_group.addItems(["Group by paper", "Group by facet"])
+        self.ev_group.currentIndexChanged.connect(self._fill_evidence)
+        row.addWidget(self.ev_filter, 1)
+        row.addWidget(self.ev_group)
+        lay.addLayout(row)
         self.evidence = QTreeWidget()
         self.evidence.setHeaderLabels(["Quote / note", "p."])
         self.evidence.setColumnWidth(0, 520)
@@ -94,13 +103,13 @@ class CollectionPane(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 4, 0, 0)
-        hint = QLabel("Claims you want to make in this chapter and the papers that support or contradict them. "
-                      "Right-click a claim to attach papers. Exported as an argument table.")
+        hint = QLabel("Claims you want to make in this chapter and the papers that support or contradict them, each with a warrant "
+                      "(why the evidence bears on the claim). Right-click a claim to attach papers. Exported as an argument table.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.claims = QTreeWidget()
-        self.claims.setHeaderLabels(["Claim / evidence", "Stance", "Note"])
+        self.claims.setHeaderLabels(["Claim / evidence", "Stance", "Warrant"])
         self.claims.setColumnWidth(0, 420)
         self.claims.setColumnWidth(1, 100)
         self.claims.setWordWrap(True)
@@ -136,6 +145,123 @@ class CollectionPane(QWidget):
         lay.addWidget(self.matrix, 1)
         return w
 
+    def _build_glossary(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 4, 0, 0)
+        hint = QLabel("Concept / definition highlights (facet 3) across the collection — compare how different authors define a term. "
+                      "Click → insert as quote. Use the comment on a highlight for the term itself.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.glossary = QTreeWidget()
+        self.glossary.setHeaderLabels(["Term / definition", "Paper", "p."])
+        self.glossary.setColumnWidth(0, 480)
+        self.glossary.setColumnWidth(1, 220)
+        self.glossary.setWordWrap(True)
+        self.glossary.itemClicked.connect(self._insert_evidence)
+        lay.addWidget(self.glossary, 1)
+        return w
+
+    def _build_questions(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 4, 0, 0)
+        hint = QLabel("Critique / question highlights (facet 4) across the collection — the raw material for the 'gap' section. "
+                      "Click → insert into synthesis.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.openq = QTreeWidget()
+        self.openq.setHeaderLabels(["Critique / open question", "Paper", "p."])
+        self.openq.setColumnWidth(0, 480)
+        self.openq.setColumnWidth(1, 220)
+        self.openq.setWordWrap(True)
+        self.openq.itemClicked.connect(self._insert_evidence)
+        lay.addWidget(self.openq, 1)
+        btn = QPushButton("Insert all as 'Gap' bullet list")
+        btn.clicked.connect(self._insert_gap_list)
+        lay.addWidget(btn, alignment=Qt.AlignLeft)
+        return w
+
+    def _build_memos(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 4, 0, 0)
+        hint = QLabel("Literature-review diary: dated memos on how your thinking about this theme changes (decisions, doubts, next steps). Newest first.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.memo_edit = QPlainTextEdit()
+        self.memo_edit.setPlaceholderText("New memo… (Ctrl+Enter to add)")
+        self.memo_edit.setMaximumHeight(90)
+        lay.addWidget(self.memo_edit)
+        row = QHBoxLayout()
+        add = QPushButton("Add memo")
+        add.setShortcut("Ctrl+Return")
+        add.clicked.connect(self._add_memo)
+        row.addWidget(add)
+        row.addStretch()
+        lay.addLayout(row)
+        self.memos = QListWidget()
+        self.memos.setWordWrap(True)
+        self.memos.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.memos.customContextMenuRequested.connect(self._memo_menu)
+        lay.addWidget(self.memos, 1)
+        return w
+
+    def _fill_facet_trees(self):
+        hls = self.db.highlights_for_papers([p.id for p in self.papers])
+        for tree, facet in ((self.glossary, "concept"), (self.openq, "critique")):
+            tree.clear()
+            for h in hls:
+                if h.get("facet") != facet:
+                    continue
+                text = (f"{h['comment'].strip()}: " if h["comment"] else "") + " ".join(h["text"].split())
+                it = QTreeWidgetItem(tree, [text[:400], f"{h['title'][:40]} [@{h['bibkey']}]", str(h["page"] + 1)])
+                it.setData(0, Qt.UserRole, h)
+                it.setBackground(0, QColor(h["color"]).lighter(118))
+
+    def _insert_gap_list(self):
+        lines = ["## Gap / open questions", ""]
+        for i in range(self.openq.topLevelItemCount()):
+            h = self.openq.topLevelItem(i).data(0, Qt.UserRole)
+            lines.append(f"- {' '.join(h['text'].split())} [@{h['bibkey']}, p. {h['page'] + 1}]")
+        if len(lines) > 2:
+            self.notes.edit.insert_at_cursor("\n".join(lines) + "\n")
+            self.tabs.setCurrentIndex(0)
+
+    def _fill_memos(self):
+        self.memos.clear()
+        for m in self.db.memos_of(self.list_id):
+            it = QListWidgetItem(f"{m['created_at'][:16]}\n{m['text']}")
+            it.setData(Qt.UserRole, m)
+            self.memos.addItem(it)
+
+    def _add_memo(self):
+        t = self.memo_edit.toPlainText().strip()
+        if t and self.list_id is not None:
+            self.db.add_memo(self.list_id, t)
+            self.memo_edit.clear()
+            self._fill_memos()
+
+    def _memo_menu(self, pos):
+        it = self.memos.itemAt(pos)
+        if not it:
+            return
+        m_ = it.data(Qt.UserRole)
+        menu = QMenu(self)
+        menu.addAction(QAction("Edit…", self, triggered=lambda: self._edit_memo(m_)))
+        menu.addAction(QAction("Insert into synthesis", self, triggered=lambda: self.notes.edit.insert_at_cursor(f"> _{m_['created_at'][:10]}_: {m_['text']}\n")))
+        menu.addAction(QAction("Delete", self, triggered=lambda: (self.db.delete_memo(m_["id"]), self._fill_memos())))
+        menu.exec(self.memos.viewport().mapToGlobal(pos))
+
+    def _edit_memo(self, m_):
+        t, ok = QInputDialog.getMultiLineText(self, "Edit memo", "Memo:", m_["text"])
+        if ok and t.strip():
+            self.db.update_memo(m_["id"], t)
+            self._fill_memos()
+
     # ----------------------------------------------------------------- load
     def load(self, list_id: int | None) -> None:
         self.flush()
@@ -152,6 +278,8 @@ class CollectionPane(QWidget):
         self._fill_evidence()
         self._fill_claims()
         self._fill_matrix()
+        self._fill_facet_trees()
+        self._fill_memos()
 
     def flush(self) -> None:
         if self.list_id is not None:
@@ -181,19 +309,27 @@ class CollectionPane(QWidget):
         self.evidence.clear()
         q = self.ev_filter.text().strip().lower()
         hls = self.db.highlights_for_papers([p.id for p in self.papers])
-        groups: dict[int, QTreeWidgetItem] = {}
+        groups: dict = {}
+        by_facet = self.ev_group.currentIndex() == 1
+        if by_facet:
+            order = {k: i for i, k in enumerate(FACETS)}
+            hls = sorted(hls, key=lambda h: (order.get(h.get("facet"), 99), h["year"] or 0, h["page"]))
         for h in hls:
             if q and q not in h["text"].lower() and q not in h["comment"].lower():
                 continue
-            g = groups.get(h["paper_id"])
+            key = (h.get("facet") or "other") if by_facet else h["paper_id"]
+            g = groups.get(key)
             if g is None:
-                g = QTreeWidgetItem(self.evidence, [f"{h['title'][:90]}  [@{h['bibkey']}]", ""])
+                title = (FACETS[key][0] if key in FACETS else "Other / unfaceted") if by_facet else f"{h['title'][:90]}  [@{h['bibkey']}]"
+                g = QTreeWidgetItem(self.evidence, [title, ""])
                 g.setFlags(Qt.ItemIsEnabled)
                 f = g.font(0)
                 f.setBold(True)
                 g.setFont(0, f)
-                groups[h["paper_id"]] = g
-            it = QTreeWidgetItem(g, [("✎ " if h["kind"] == "note" else "") + h["text"][:300] + (f"\n— {h['comment']}" if h["comment"] else ""), str(h["page"] + 1)])
+                groups[key] = g
+            facet_tag = f"[{FACETS[h['facet']][0].split(' /')[0]}] " if h.get("facet") in FACETS and not by_facet else ""
+            src = f"  — {h['title'][:50]} [@{h['bibkey']}]" if by_facet else ""
+            it = QTreeWidgetItem(g, [("✎ " if h["kind"] == "note" else "") + facet_tag + h["text"][:300] + src + (f"\n— {h['comment']}" if h["comment"] else ""), str(h["page"] + 1)])
             it.setData(0, Qt.UserRole, h)
             it.setBackground(0, QColor(h["color"]).lighter(118))
             it.setToolTip(0, "Click to insert as quote into the synthesis")
@@ -293,7 +429,7 @@ class CollectionPane(QWidget):
             self._fill_claims()
 
     def _edit_stance_note(self, c, pp):
-        note, ok = QInputDialog.getText(self, "Evidence note", "Why / how does it support or contradict?", text=pp["note"])
+        note, ok = QInputDialog.getText(self, "Warrant", "Warrant — why/how does this paper support or contradict the claim?", text=pp["note"])
         if ok:
             self.db.set_claim_paper(c["id"], pp["paper_id"], pp["stance"], note.strip())
             self._fill_claims()
@@ -389,7 +525,7 @@ class _StanceDialog(QDialog):
         for k, v in STANCES.items():
             self.stance.addItem(v, k)
         self.note = QLineEdit()
-        self.note.setPlaceholderText("note: why / which finding")
+        self.note.setPlaceholderText("warrant: why does this support / contradict the claim?")
         row.addWidget(QLabel("Stance"))
         row.addWidget(self.stance)
         row.addWidget(self.note, 1)

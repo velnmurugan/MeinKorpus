@@ -4,12 +4,12 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QTreeWidget, QTreeWidgetItem, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout,
     QWidget,
 )
 
-from paperdesk.core.db import Database, Paper
+from paperdesk.core.db import FACETS, Database, Paper
 from paperdesk.ui.pdf_view import Annot, PdfView
 
 HL_COLORS = [("Yellow", "#ffe066"), ("Green", "#b2f2bb"), ("Blue", "#a5d8ff"), ("Pink", "#ffc9de"), ("Orange", "#ffd8a8")]
@@ -51,8 +51,21 @@ class PdfViewer(QWidget):
         self.view.selection_changed.connect(self._on_selection)
         self.view.zoom_changed.connect(self._on_zoom)
         self._find_idx = -1
+        self._session_id = None
+        self._session_hl = 0
 
         tb = self._build_toolbar()
+
+        # --- outline (PDF bookmarks)
+        self.outline = QTreeWidget()
+        self.outline.setHeaderHidden(True)
+        self.outline.itemClicked.connect(lambda it, _c: self.go_to(it.data(0, Qt.UserRole)) if it.data(0, Qt.UserRole) is not None else None)
+        self.outline.hide()
+        self.a_outline = QAction("Outline", self, checkable=True, toolTip="Show the PDF's section outline (O)")
+        self.a_outline.setShortcut(QKeySequence("O"))
+        self.a_outline.toggled.connect(self.outline.setVisible)
+        self.tb2.addSeparator()
+        self.tb2.addAction(self.a_outline)
 
         # --- side panel: highlights list + notes editor
         self.hl_list = QListWidget()
@@ -84,6 +97,10 @@ class PdfViewer(QWidget):
         copy_all.clicked.connect(self._copy_all)
         hl_head.addWidget(copy_all)
         hl_lay.addLayout(hl_head)
+        self.hl_summary = QLabel("")
+        self.hl_summary.setObjectName("muted")
+        self.hl_summary.setWordWrap(True)
+        hl_lay.addWidget(self.hl_summary)
         hl_lay.addWidget(self.hl_list)
 
         notes_box = QWidget()
@@ -107,48 +124,74 @@ class PdfViewer(QWidget):
         side.setSizes([300, 400])
 
         self.split = QSplitter(Qt.Horizontal)
+        self.split.addWidget(self.outline)
         self.split.addWidget(self.view)
         self.split.addWidget(side)
-        self.split.setSizes([700, 320])
-        self.split.setStretchFactor(0, 3)
-        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([180, 700, 320])
+        self.split.setStretchFactor(1, 3)
+        self.split.setStretchFactor(2, 1)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(tb)
+        lay.addWidget(self.tb2)
         lay.addWidget(self.split)
 
     # ------------------------------------------------------------ toolbar
     def _build_toolbar(self) -> QToolBar:
         tb = QToolBar()
         tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-
+        self.tb1 = tb
         grp = QActionGroup(self)
         grp.setExclusive(True)
         self.a_select = QAction("Select", self, checkable=True, checked=True, toolTip="Select text (drag), Ctrl+C to copy, double-click = word")
-        self.a_hl = QAction("Highlighter", self, checkable=True, toolTip="Drag over text to highlight it (H)")
         self.a_note = QAction("Sticky note", self, checkable=True, toolTip="Click on the page to add a note (N)")
         self.a_select.setShortcut(QKeySequence("V"))
-        self.a_hl.setShortcut(QKeySequence("H"))
         self.a_note.setShortcut(QKeySequence("N"))
-        for a, t in ((self.a_select, PdfView.TOOL_SELECT), (self.a_hl, PdfView.TOOL_HIGHLIGHT), (self.a_note, PdfView.TOOL_NOTE)):
+        grp.addAction(self.a_select)
+        self.a_select.triggered.connect(lambda _=False: self.view.set_tool(PdfView.TOOL_SELECT))
+        tb.addAction(self.a_select)
+        # semantic facet highlighters, keys 1-5
+        self.facet = ""
+        self.facet_actions: dict[str, QAction] = {}
+        for i, (key, (label, color, _f)) in enumerate(FACETS.items(), 1):
+            a = QAction(f"{i} {label.split(' /')[0]}", self, checkable=True)
+            a.setToolTip(f"Highlighter: {label}  (key {i}). Drag over text.")
+            a.setShortcut(QKeySequence(str(i)))
+            from PySide6.QtGui import QPixmap, QIcon
+            pm = QPixmap(14, 14)
+            pm.fill(QColor(color))
+            a.setIcon(QIcon(pm))
+            a.triggered.connect(lambda _=False, k=key, c=color: self._set_facet(k, c))
             grp.addAction(a)
-            a.triggered.connect(lambda _=False, tool=t: self.view.set_tool(tool))
             tb.addAction(a)
+            self.facet_actions[key] = a
+        self.a_hl = QAction("Plain", self, checkable=True, toolTip="Highlighter without facet (H), colour below")
+        self.a_hl.setShortcut(QKeySequence("H"))
+        self.a_hl.triggered.connect(lambda _=False: self._set_facet("", self.color.currentData()))
+        grp.addAction(self.a_hl)
+        tb.addAction(self.a_hl)
         self.color = QComboBox()
         for name, hexv in HL_COLORS:
             self.color.addItem(name, hexv)
             self.color.setItemData(self.color.count() - 1, QColor(hexv), Qt.DecorationRole)
-        self.color.currentIndexChanged.connect(lambda i: setattr(self.view, "highlight_color", self.color.itemData(i)))
+        self.color.setMaximumWidth(90)
+        self.color.currentIndexChanged.connect(lambda i: setattr(self.view, "highlight_color", self.color.itemData(i)) if not self.facet else None)
         tb.addWidget(self.color)
+        grp.addAction(self.a_note)
+        self.a_note.triggered.connect(lambda _=False: self.view.set_tool(PdfView.TOOL_NOTE))
+        tb.addAction(self.a_note)
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.tb2 = QToolBar()
+        self.tb2.setMovable(False)
+        tb = self.tb2
         self.a_hl_sel = QAction("Highlight selection", self, triggered=self._highlight_selection)
         self.a_hl_sel.setShortcut(QKeySequence("Ctrl+H"))
         self.a_hl_sel.setEnabled(False)
         tb.addAction(self.a_hl_sel)
         tb.addSeparator()
 
-        tb.addAction(QAction("◀", self, triggered=lambda: self.go_to(self.view.current_page() - 1), shortcut=QKeySequence("PgUp")))
+        tb.addAction(QAction("◀ Prev", self, triggered=lambda: self.go_to(self.view.current_page() - 1), shortcut=QKeySequence("PgUp")))
         self.page_box = QSpinBox()
         self.page_box.setMinimum(1)
         self.page_box.setKeyboardTracking(False)
@@ -156,7 +199,7 @@ class PdfViewer(QWidget):
         tb.addWidget(self.page_box)
         self.page_total = QLabel(" / 0 ")
         tb.addWidget(self.page_total)
-        tb.addAction(QAction("▶", self, triggered=lambda: self.go_to(self.view.current_page() + 1), shortcut=QKeySequence("PgDown")))
+        tb.addAction(QAction("Next ▶", self, triggered=lambda: self.go_to(self.view.current_page() + 1), shortcut=QKeySequence("PgDown")))
         tb.addSeparator()
         self.zoom = QComboBox()
         self.zoom.addItems(["Fit width", "75%", "100%", "125%", "150%", "200%"])
@@ -175,15 +218,29 @@ class PdfViewer(QWidget):
         tb.addWidget(self.find)
         self.find_label = QLabel("")
         tb.addWidget(self.find_label)
-        return tb
+        return self.tb1
+
+    def _set_facet(self, key: str, color: str) -> None:
+        self.facet = key
+        self.view.highlight_color = color
+        self.view.set_tool(PdfView.TOOL_HIGHLIGHT)
 
     # ------------------------------------------------------------- loading
     def load(self, paper: Paper | None) -> None:
+        if self.paper and paper and self.paper.id == paper.id and self.view.page_count():
+            # same paper re-selected (e.g. after a metadata save): keep document, scroll and session
+            self.paper = paper
+            self.set_notes_external(paper.notes)
+            self.reload_highlights()
+            return
         if self.paper and (paper is None or self.paper.id != paper.id):
             self._save_position()
             self._notes_timer.stop()
             self._save_notes()
+            self._end_session()
         self.paper = paper
+        self._session_id = None
+        self._session_hl = 0
         self.hl_list.clear()
         self._loading = True
         if not paper or not paper.abs_path.exists():
@@ -193,6 +250,7 @@ class PdfViewer(QWidget):
             self._loading = False
             return
         self.view.load(str(paper.abs_path))
+        self._load_outline(paper)
         n = self.view.page_count()
         self.page_box.setMaximum(max(1, n))
         self.page_total.setText(f" / {n} ")
@@ -202,9 +260,46 @@ class PdfViewer(QWidget):
             QTimer.singleShot(0, lambda: self.go_to(paper.last_page))
         self.reload_highlights()
 
+    def _load_outline(self, paper: Paper) -> None:
+        self.outline.clear()
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(str(paper.abs_path))
+            outlines = reader.outline
+        except Exception:
+            outlines = []
+
+        def add(parent, items):
+            for it in items:
+                if isinstance(it, list):
+                    add(parent.child(parent.childCount() - 1) if parent.childCount() else parent, it)
+                    continue
+                try:
+                    page = reader.get_destination_page_number(it)
+                except Exception:
+                    page = None
+                node = QTreeWidgetItem(parent, [str(it.title)])
+                node.setData(0, Qt.UserRole, page)
+                node.setToolTip(0, f"p.{page + 1}" if page is not None else "")
+        add(self.outline.invisibleRootItem(), outlines)
+        if self.outline.topLevelItemCount() == 0:
+            QTreeWidgetItem(self.outline, ["(no outline in this PDF)"])
+        self.outline.expandToDepth(1)
+
     def _save_position(self) -> None:
         if self.paper:
             self.db.update_paper(self.paper.id, last_page=self.view.current_page())
+
+    def start_session(self) -> None:
+        """Called when the reader becomes visible."""
+        if self.paper and self.paper.file_path and self._session_id is None:
+            self._session_id = self.db.start_session(self.paper.id, self.view.current_page())
+            self._session_hl = 0
+
+    def _end_session(self) -> None:
+        if self._session_id is not None:
+            self.db.end_session(self._session_id, self.view.current_page(), self._session_hl)
+            self._session_id = None
 
     def _save_notes(self) -> None:
         if self.paper:
@@ -226,6 +321,11 @@ class PdfViewer(QWidget):
         self._notes_timer.stop()
         self._save_notes()
         self._save_position()
+
+    def hide_reader(self) -> None:
+        """Called when the reader tab is left."""
+        self.flush()
+        self._end_session()
 
     # ------------------------------------------------------------ navigate
     def go_to(self, page: int) -> None:
@@ -276,7 +376,8 @@ class PdfViewer(QWidget):
     def _store_highlight(self, page: int, text: str, rects: list) -> None:
         if not self.paper:
             return
-        self.db.add_highlight(self.paper.id, page, text.strip(), color=self.view.highlight_color, kind="highlight", rects=rects)
+        self.db.add_highlight(self.paper.id, page, text.strip(), color=self.view.highlight_color, kind="highlight", rects=rects, facet=self.facet)
+        self._session_hl += 1
         self.reload_highlights()
 
     def _new_note(self, page: int, x: float, y: float) -> None:
@@ -298,8 +399,11 @@ class PdfViewer(QWidget):
             return
         rows = self.db.highlights_of(self.paper.id)
         self.view.set_annots([Annot(h["id"], h["page"], h["kind"], h["color"], h["text"], h["comment"], h["rects"]) for h in rows])
+        self.hl_summary.setText(self._nudge_text(rows))
         for h in rows:
             icon = "✎ " if h["kind"] == "note" else ""
+            if h.get("facet") in FACETS:
+                icon += f"[{FACETS[h['facet']][0].split(' /')[0]}] "
             body = h["text"][:160] + ("…" if len(h["text"]) > 160 else "")
             if h["comment"]:
                 body += f"\n— {h['comment'][:120]}"
@@ -310,6 +414,21 @@ class PdfViewer(QWidget):
             c.setAlpha(90)
             it.setBackground(c)
             self.hl_list.addItem(it)
+
+    @staticmethod
+    def _nudge_text(rows: list[dict]) -> str:
+        if not rows:
+            return "No highlights yet. Keys 1–5 pick a facet: finding, method, concept, critique, relevant."
+        hl = [h for h in rows if h["kind"] == "highlight"]
+        no_comment = sum(1 for h in hl if not h["comment"])
+        facets = {h["facet"] for h in hl if h.get("facet")}
+        missing = [FACETS[k][0].split(" /")[0].lower() for k in FACETS if k not in facets]
+        parts = [f"{len(hl)} highlights"]
+        if no_comment >= 3:
+            parts.append(f"{no_comment} without a comment — highlights are raw material; add why it matters (double-click)")
+        if missing and len(hl) >= 3:
+            parts.append("no " + ", ".join(missing[:3]) + " highlight yet")
+        return " · ".join(parts)
 
     def _jump_hl(self, it: QListWidgetItem) -> None:
         h = it.data(Qt.UserRole)
@@ -333,9 +452,15 @@ class PdfViewer(QWidget):
         h = it.data(Qt.UserRole)
         m = QMenu(self)
         m.addAction(QAction("Edit / comment…", self, triggered=lambda: self._edit_annot(h)))
+        fm = m.addMenu("Facet")
+        for k, (label, color, _f) in FACETS.items():
+            fm.addAction(QAction(("✓ " if h.get("facet") == k else "") + label, self,
+                                 triggered=lambda _, kk=k, c=color: (self.db.update_highlight(h["id"], facet=kk, color=c), self.reload_highlights())))
+        fm.addAction(QAction("(none)", self, triggered=lambda: (self.db.update_highlight(h["id"], facet=""), self.reload_highlights())))
         cm = m.addMenu("Color")
         for name, hexv in HL_COLORS:
             cm.addAction(QAction(name, self, triggered=lambda _, c=hexv: (self.db.update_highlight(h["id"], color=c), self.reload_highlights())))
+        m.addAction(QAction("Make self-test question from this", self, triggered=lambda: self._question_from(h)))
         m.addAction(QAction("Copy text", self, triggered=lambda: __import__("PySide6.QtGui", fromlist=["QGuiApplication"]).QGuiApplication.clipboard().setText(h["text"])))
         m.addAction(QAction("Insert into notes as quote", self, triggered=lambda: self._insert_quote(h)))
         m.addSeparator()
@@ -348,6 +473,12 @@ class PdfViewer(QWidget):
         if dlg.exec() == QDialog.Accepted:
             self.db.update_highlight(h["id"], text=dlg.text.toPlainText().strip() or h["text"], comment=dlg.comment.toPlainText().strip())
             self.reload_highlights()
+
+    def _question_from(self, h: dict) -> None:
+        q, ok = QInputDialog.getText(self, "Self-test question", "Question (answer = this highlight):",
+                                     text=f"What does {self.paper.first_author.split(',')[0] if self.paper.first_author else 'the paper'} ({self.paper.year or 'n.d.'}) say about …?")
+        if ok and q.strip():
+            self.db.add_question(self.paper.id, q.strip(), h["text"].strip(), source_hl=h["id"])
 
     # ---------------------------------------------------------------- notes
     def _insert_selection(self) -> None:

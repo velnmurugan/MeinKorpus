@@ -139,6 +139,40 @@ CREATE TABLE IF NOT EXISTS claim_papers (
     PRIMARY KEY (claim_id, paper_id)
 );
 
+-- Dated memos per collection (literature-review diary).
+CREATE TABLE IF NOT EXISTS memos (
+    id         INTEGER PRIMARY KEY,
+    list_id    INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Self-test questions per paper with spaced-repetition scheduling (SM-2 light).
+CREATE TABLE IF NOT EXISTS questions (
+    id         INTEGER PRIMARY KEY,
+    paper_id   INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    question   TEXT NOT NULL,
+    answer     TEXT NOT NULL DEFAULT '',
+    source_hl  INTEGER,                              -- highlight id the answer came from (optional)
+    interval   REAL NOT NULL DEFAULT 1,              -- days
+    ease       REAL NOT NULL DEFAULT 2.5,
+    reps       INTEGER NOT NULL DEFAULT 0,
+    due        TEXT NOT NULL DEFAULT (date('now')),
+    last_review TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Reading sessions (reading log).
+CREATE TABLE IF NOT EXISTS sessions (
+    id         INTEGER PRIMARY KEY,
+    paper_id   INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    started    TEXT NOT NULL,
+    ended      TEXT,
+    from_page  INTEGER NOT NULL DEFAULT 0,
+    to_page    INTEGER NOT NULL DEFAULT 0,
+    highlights INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

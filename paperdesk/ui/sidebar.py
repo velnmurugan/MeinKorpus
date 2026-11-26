@@ -46,6 +46,11 @@ class Sidebar(QTreeWidget):
         self._leaf(lib, f"★ Favourites ({c.get('starred', 0)})", "starred", None)
         if c.get("no_pdf"):
             self._leaf(lib, f"Missing PDF ({c['no_pdf']})", "no_pdf", None)
+        due = self.db.due_count()
+        it = self._leaf(lib, f"⟳ Review due ({due})", "review", None)
+        it.setToolTip(0, "Self-test questions due today — click to start a review session")
+        if due:
+            it.setForeground(0, QColor("#c0392b"))
 
         tags = self._section("TAGS")
         for t in self.db.all_tags():

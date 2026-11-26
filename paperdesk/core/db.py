@@ -11,11 +11,20 @@ from typing import Iterable, Optional
 
 from paperdesk.core import paths
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 STATUSES = ("to_read", "reading", "read")
 STATUS_LABELS = {"to_read": "To read", "reading": "Reading", "read": "Read"}
 PRIORITY_LABELS = {0: "–", 1: "Low", 2: "Medium", 3: "High"}
 RELATIONS = {"cites": "cites", "related": "related to", "extends": "builds on", "contradicts": "contradicts", "same_topic": "same topic as"}
+# Semantic highlight facets (Scim / argumentative zoning inspired). key -> (label, colour, review fields it feeds)
+FACETS = {
+    "finding":  ("Finding / claim",      "#ffe066", ["Key findings"]),
+    "method":   ("Method / data",        "#b2f2bb", ["Method & design", "Sample / data"]),
+    "concept":  ("Concept / definition", "#a5d8ff", ["Theory / framework"]),
+    "critique": ("Critique / question",  "#ffb3b3", ["Limitations"]),
+    "relevant": ("Relevant to me / quote", "#d0bfff", ["Relevance to my work", "Quotes to use"]),
+}
+FACET_KEYS = list(FACETS)
 DEFAULT_REVIEW_FIELDS = ["Research question", "Theory / framework", "Method & design", "Sample / data",
                          "Key findings", "Limitations", "Relevance to my work", "Quotes to use"]
 
@@ -93,6 +102,10 @@ class Database:
             self.conn.execute("ALTER TABLE highlights ADD COLUMN kind TEXT NOT NULL DEFAULT 'highlight'")
         if "rects" not in hl:
             self.conn.execute("ALTER TABLE highlights ADD COLUMN rects TEXT NOT NULL DEFAULT '[]'")
+        if "facet" not in hl:
+            self.conn.execute("ALTER TABLE highlights ADD COLUMN facet TEXT NOT NULL DEFAULT ''")
+        if "context" not in cols("paper_links"):
+            self.conn.execute("ALTER TABLE paper_links ADD COLUMN context TEXT NOT NULL DEFAULT ''")
         lc = cols("lists")
         if "parent_id" not in lc:
             self.conn.execute("ALTER TABLE lists ADD COLUMN parent_id INTEGER REFERENCES lists(id) ON DELETE CASCADE")
@@ -502,12 +515,13 @@ class Database:
         return ids
 
     # ------------------------------------------------------------------ links
-    def add_link(self, from_id: int, to_id: int, relation: str = "related", note: str = "", auto: bool = False) -> None:
+    def add_link(self, from_id: int, to_id: int, relation: str = "related", note: str = "", auto: bool = False,
+                 context: str = "") -> None:
         if from_id == to_id:
             return
         self.conn.execute(
-            "INSERT OR IGNORE INTO paper_links (from_id, to_id, relation, note, auto) VALUES (?, ?, ?, ?, ?)",
-            (from_id, to_id, relation, note, int(auto)),
+            "INSERT OR IGNORE INTO paper_links (from_id, to_id, relation, note, auto, context) VALUES (?, ?, ?, ?, ?, ?)",
+            (from_id, to_id, relation, note, int(auto), context),
         )
         self.conn.commit()
 
@@ -592,13 +606,117 @@ class Database:
             out.setdefault(r["paper_id"], []).append(r["page"])
         return out
 
+    def facet_counts(self, paper_id: int) -> dict[str, int]:
+        return {r["facet"]: r["n"] for r in self.conn.execute(
+            "SELECT facet, COUNT(*) n FROM highlights WHERE paper_id = ? AND facet != '' GROUP BY facet", (paper_id,))}
+
+    def facet_counts_all(self) -> dict[int, dict[str, int]]:
+        out: dict[int, dict[str, int]] = {}
+        for r in self.conn.execute("SELECT paper_id, facet, COUNT(*) n FROM highlights WHERE facet != '' GROUP BY paper_id, facet"):
+            out.setdefault(r["paper_id"], {})[r["facet"]] = r["n"]
+        return out
+
+    def highlights_by_facet(self, paper_id: int, facet: str) -> list[dict]:
+        return [h for h in self.highlights_of(paper_id) if h["facet"] == facet]
+
+    # ------------------------------------------------------------------- memos
+    def memos_of(self, list_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM memos WHERE list_id = ? ORDER BY created_at DESC, id DESC", (list_id,))]
+
+    def add_memo(self, list_id: int, text: str) -> int:
+        cur = self.conn.execute("INSERT INTO memos (list_id, text) VALUES (?, ?)", (list_id, text.strip()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_memo(self, memo_id: int, text: str) -> None:
+        self.conn.execute("UPDATE memos SET text = ? WHERE id = ?", (text.strip(), memo_id))
+        self.conn.commit()
+
+    def delete_memo(self, memo_id: int) -> None:
+        self.conn.execute("DELETE FROM memos WHERE id = ?", (memo_id,))
+        self.conn.commit()
+
+    # --------------------------------------------------------------- questions
+    def questions_of(self, paper_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM questions WHERE paper_id = ? ORDER BY due, id", (paper_id,))]
+
+    def add_question(self, paper_id: int, question: str, answer: str = "", source_hl: int | None = None) -> int:
+        cur = self.conn.execute("INSERT INTO questions (paper_id, question, answer, source_hl) VALUES (?, ?, ?, ?)",
+                                (paper_id, question.strip(), answer.strip(), source_hl))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_question(self, qid: int, **fields) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self.conn.execute(f"UPDATE questions SET {sets} WHERE id = ?", [*fields.values(), qid])
+        self.conn.commit()
+
+    def delete_question(self, qid: int) -> None:
+        self.conn.execute("DELETE FROM questions WHERE id = ?", (qid,))
+        self.conn.commit()
+
+    def due_questions(self, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT q.*, p.title, p.bibkey, p.authors, p.year FROM questions q JOIN papers p ON p.id = q.paper_id "
+            "WHERE q.due <= date('now') ORDER BY q.due, q.id LIMIT ?", (limit,))]
+
+    def due_count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM questions WHERE due <= date('now')").fetchone()[0]
+
+    def review_question(self, qid: int, grade: int) -> None:
+        """grade: 0 = again, 1 = hard, 2 = good, 3 = easy. SM-2 style scheduling."""
+        q = self.conn.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
+        if not q:
+            return
+        ease, interval, reps = q["ease"], q["interval"], q["reps"]
+        if grade == 0:
+            interval, reps = 1.0, 0
+            ease = max(1.3, ease - 0.2)
+        else:
+            if reps == 0:
+                interval = {1: 1.0, 2: 2.0, 3: 4.0}[grade]
+            elif reps == 1:
+                interval = {1: 3.0, 2: 6.0, 3: 10.0}[grade]
+            else:
+                interval = interval * ({1: 1.2, 2: ease, 3: ease * 1.3}[grade])
+            ease = max(1.3, ease + {1: -0.15, 2: 0.0, 3: 0.15}[grade])
+            reps += 1
+        self.conn.execute(
+            "UPDATE questions SET ease = ?, interval = ?, reps = ?, due = date('now', ?), last_review = datetime('now') WHERE id = ?",
+            (ease, interval, reps, f"+{int(round(interval))} days", qid))
+        self.conn.commit()
+
+    # ---------------------------------------------------------------- sessions
+    def start_session(self, paper_id: int, page: int) -> int:
+        cur = self.conn.execute("INSERT INTO sessions (paper_id, started, from_page, to_page) VALUES (?, datetime('now'), ?, ?)",
+                                (paper_id, page, page))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def end_session(self, session_id: int, page: int, highlights: int) -> None:
+        self.conn.execute("UPDATE sessions SET ended = datetime('now'), to_page = ?, highlights = ? WHERE id = ?", (page, highlights, session_id))
+        # drop trivial sessions (< 30 s, nothing done)
+        self.conn.execute("DELETE FROM sessions WHERE id = ? AND highlights = 0 AND (julianday(ended) - julianday(started)) * 86400 < 30", (session_id,))
+        self.conn.commit()
+
+    def sessions_of(self, paper_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT *, ROUND((julianday(COALESCE(ended, datetime('now'))) - julianday(started)) * 1440) AS minutes "
+            "FROM sessions WHERE paper_id = ? ORDER BY started DESC", (paper_id,))]
+
+    def reading_stats(self) -> dict:
+        r = self.conn.execute(
+            "SELECT COUNT(*) n, COALESCE(SUM((julianday(ended) - julianday(started)) * 1440), 0) m, COUNT(DISTINCT paper_id) p "
+            "FROM sessions WHERE ended IS NOT NULL AND started >= datetime('now', '-7 days')").fetchone()
+        return {"sessions_7d": r["n"], "minutes_7d": int(r["m"]), "papers_7d": r["p"]}
+
     # ------------------------------------------------------------- highlights
     def add_highlight(self, paper_id: int, page: int, text: str, comment: str = "", color: str = "#ffe066",
-                      kind: str = "highlight", rects: list | None = None) -> int:
+                      kind: str = "highlight", rects: list | None = None, facet: str = "") -> int:
         import json
         cur = self.conn.execute(
-            "INSERT INTO highlights (paper_id, page, text, comment, color, kind, rects) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (paper_id, page, text, comment, color, kind, json.dumps(rects or [])),
+            "INSERT INTO highlights (paper_id, page, text, comment, color, kind, rects, facet) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (paper_id, page, text, comment, color, kind, json.dumps(rects or []), facet),
         )
         self.conn.commit()
         return cur.lastrowid

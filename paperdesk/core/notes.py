@@ -46,6 +46,31 @@ What is missing — and how does my study fill it?
 """
 
 
+def facet_draft(db: Database, paper_id: int, facet: str) -> str:
+    """Bullet draft from highlights of one facet, with page refs. Raw material to be rewritten in own words."""
+    hls = db.highlights_by_facet(paper_id, facet)
+    if not hls:
+        return ""
+    lines = []
+    for h in hls:
+        t = " ".join(h["text"].split())
+        lines.append(f"- {t} (p. {h['page'] + 1})" + (f" — {h['comment'].strip()}" if h["comment"] else ""))
+    return "\n".join(lines) + "\n"
+
+
+def summary_draft(db: Database, paper_id: int) -> str:
+    """Structured draft grouped by facet — a starting point, not a summary."""
+    from paperdesk.core.db import FACETS
+    parts = []
+    for k, (label, _c, _f) in FACETS.items():
+        d = facet_draft(db, paper_id, k)
+        if d:
+            parts.append(f"## {label}\n{d}")
+    if not parts:
+        return ""
+    return "_Draft from highlights — rewrite in your own words._\n\n" + "\n".join(parts)
+
+
 def short_cite(p: Paper, year_only: bool = False) -> str:
     from paperdesk.core.exporters import _short_cite
     s = _short_cite(p)
@@ -118,7 +143,7 @@ def claims_markdown(db: Database, list_id: int) -> str:
     claims = db.claims_of(list_id)
     if not claims:
         return ""
-    lines = ["## Claims and evidence", "", "| # | Claim | Supports | Contradicts | Mixed |", "|---|---|---|---|---|"]
+    lines = ["## Claims and evidence", "", "Entries: [@key] (warrant)", "", "| # | Claim | Supports | Contradicts | Mixed |", "|---|---|---|---|---|"]
     for i, c in enumerate(claims, 1):
         by = {"supports": [], "contradicts": [], "mixed": []}
         for pp in c["papers"]:
