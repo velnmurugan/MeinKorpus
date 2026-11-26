@@ -102,10 +102,12 @@ def _text_under(page, rects: list[list[float]], page_h: float) -> str:
 
 def import_into(db: Database, paper_id: int, pdf: Path, facet_from_color: bool = True) -> int:
     """Import annotations from the PDF into the paper's highlights (skips identical existing ones)."""
-    existing = {(h["page"], json.dumps(h["rects"])) for h in db.highlights_of(paper_id)}
+    def key_of(page, rects):
+        return (page, tuple(tuple(round(float(v), 1) for v in r) for r in rects))
+    existing = {key_of(h["page"], h["rects"]) for h in db.highlights_of(paper_id)}
     n = 0
     for a in read_annotations(pdf):
-        key = (a["page"], json.dumps(a["rects"]))
+        key = key_of(a["page"], a["rects"])
         if key in existing:
             continue
         facet = ""
