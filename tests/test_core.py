@@ -223,6 +223,43 @@ def test_ai_pipeline_offline(tmp_path: Path):
     db.close()
 
 
+def test_v07_features(tmp_path: Path):
+    from paperdesk.core import cite, dupes, pdfannots
+    db = Database(tmp_path / "v7.sqlite3")
+    a = library.add_reference(db, title="Scaffolding Hints in Tutoring Systems", authors="Doe, Jane; Roe, Max", year=2024,
+                              venue="Journal of Learning Analytics", volume="11", pages="1--20", doi="10.1/x")
+    b = library.add_reference(db, title="Scaffolding hints in tutoring systems", authors="Jane Doe", year=2024)
+    c = library.add_reference(db, title="Unrelated", authors="Lee, A", year=2020)
+    # CSL
+    assert cite.html_to_text(cite.format_citation([db.get_paper(a)], "apa", page="3")) == "(Doe & Roe, 2024, p. 3)"
+    entry = cite.html_to_text(cite.format_bibliography([db.get_paper(a)], "apa")[0][1])
+    assert entry.startswith("Doe, J., & Roe, M. (2024).") and "1–20" in entry
+    assert cite.html_to_text(cite.format_bibliography([db.get_paper(a)], "ieee")[0][1]).startswith("[1] J. Doe")
+    assert ("apa", "APA 7th") in cite.styles()
+    # tasks
+    t = db.add_task(a, "Read again", "2020-01-01")
+    assert db.task_counts()["overdue"] == 1 and db.papers_with_open_tasks() == [a]
+    db.update_task(t, done=1)
+    assert db.task_counts()["open"] == 0
+    # duplicates + merge
+    db.set_tags(b, ["t1"]); db.add_task(b, "verify")
+    groups = dupes.find_duplicates(db)
+    assert len(groups) == 1 and {p.id for p in groups[0]} == {a, b}
+    dupes.merge(db, a, [b])
+    assert db.get_paper(b) is None and db.get_paper(a).tags == ["t1"] and db.tasks_of(a)[0]["text"] == "verify"
+    # PDF annotations round trip
+    pdf = _make_pdf(tmp_path / "x.pdf", "Round Trip Title Here", "Ann Lee")
+    r = library.import_pdf(db, pdf)
+    pid = r.paper_id
+    db.add_highlight(pid, 0, "Round Trip Title Here", comment="imp", facet="finding", color="#ffe066", rects=[[60, 50, 200, 16]])
+    out = tmp_path / "annot.pdf"
+    assert pdfannots.export_into(db, pid, db.get_paper(pid).abs_path, out) == 1
+    ann = pdfannots.read_annotations(out)
+    assert ann and ann[0]["kind"] == "highlight" and "Round Trip" in ann[0]["text"] and "[Finding / claim] imp" == ann[0]["comment"]
+    assert pdfannots.import_into(db, pid, out) == 0   # identical rects -> no duplicate
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast

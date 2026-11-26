@@ -11,7 +11,7 @@ from typing import Iterable, Optional
 
 from paperdesk.core import paths
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 STATUSES = ("to_read", "reading", "read")
 STATUS_LABELS = {"to_read": "To read", "reading": "Reading", "read": "Read"}
 PRIORITY_LABELS = {0: "–", 1: "Low", 2: "Medium", 3: "High"}
@@ -325,6 +325,7 @@ class Database:
         year_from: int | None = None,
         year_to: int | None = None,
         has_pdf: bool | None = None,
+        ids: list[int] | None = None,
         order: str = "added_at DESC",
     ) -> list[Paper]:
         where, params = [], []
@@ -332,6 +333,11 @@ class Database:
         if status:
             where.append("p.status = ?")
             params.append(status)
+        if ids is not None:
+            if not ids:
+                return []
+            where.append(f"p.id IN ({','.join('?' for _ in ids)})")
+            params += ids
         if has_pdf is True:
             where.append("p.file_path != ''")
         elif has_pdf is False:
@@ -685,6 +691,40 @@ class Database:
             "UPDATE questions SET ease = ?, interval = ?, reps = ?, due = date('now', ?), last_review = datetime('now') WHERE id = ?",
             (ease, interval, reps, f"+{int(round(interval))} days", qid))
         self.conn.commit()
+
+    # ------------------------------------------------------------------- tasks
+    TASK_PRESETS = ["Read", "Read again / in depth", "Write summary", "Extract review fields", "Check claim", "Discuss with supervisor",
+                    "Verify citation", "Get full text", "Cite in chapter"]
+
+    def tasks_of(self, paper_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM tasks WHERE paper_id = ? ORDER BY done, due IS NULL, due, id", (paper_id,))]
+
+    def add_task(self, paper_id: int, text: str, due: str | None = None) -> int:
+        cur = self.conn.execute("INSERT INTO tasks (paper_id, text, due) VALUES (?, ?, ?)", (paper_id, text.strip(), due or None))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_task(self, task_id: int, **fields) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self.conn.execute(f"UPDATE tasks SET {sets} WHERE id = ?", [*fields.values(), task_id])
+        self.conn.commit()
+
+    def delete_task(self, task_id: int) -> None:
+        self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        self.conn.commit()
+
+    def open_tasks(self) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT t.*, p.title, p.bibkey FROM tasks t JOIN papers p ON p.id = t.paper_id WHERE t.done = 0 "
+            "ORDER BY t.due IS NULL, t.due, t.id")]
+
+    def task_counts(self) -> dict:
+        r = self.conn.execute("SELECT COUNT(*) n, SUM(CASE WHEN due IS NOT NULL AND due < date('now') THEN 1 ELSE 0 END) overdue, "
+                              "SUM(CASE WHEN due = date('now') THEN 1 ELSE 0 END) today FROM tasks WHERE done = 0").fetchone()
+        return {"open": r["n"] or 0, "overdue": r["overdue"] or 0, "today": r["today"] or 0}
+
+    def papers_with_open_tasks(self) -> list[int]:
+        return [r["paper_id"] for r in self.conn.execute("SELECT DISTINCT paper_id FROM tasks WHERE done = 0")]
 
     # ---------------------------------------------------------------- sessions
     def start_session(self, paper_id: int, page: int) -> int:

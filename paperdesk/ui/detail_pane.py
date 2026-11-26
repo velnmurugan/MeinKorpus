@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from paperdesk.core.db import FACETS, PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
-from paperdesk.core import notes as notes_core
+from paperdesk.core import cite, notes as notes_core
 from paperdesk.ui.cite_editor import CiteTextEdit
 from paperdesk.ui.tag_editor import TagEditor
 from paperdesk.ui.widgets import StarRating
@@ -41,6 +41,7 @@ class DetailPane(QWidget):
         self.tabs.addTab(self._build_review(), "Review")
         self.tabs.addTab(self._build_related(), "Related")
         self.tabs.addTab(self._build_selftest(), "Self-test")
+        self.tabs.addTab(self._build_tasks(), "Tasks")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.tabs)
@@ -106,7 +107,26 @@ class DetailPane(QWidget):
         form.addRow("Rating", self.rating)
         form.addRow("Tags", self.tags)
         form.addRow("Abstract", self.abstract)
-        form.addRow("Cite as", self.cite_label)
+        cite_row = QHBoxLayout()
+        self.style = QComboBox()
+        for sid, label in cite.styles():
+            self.style.addItem(label, sid)
+        self.style.setCurrentIndex(max(0, self.style.findData(self.db.get_setting("cite_style", "apa"))))
+        self.style.currentIndexChanged.connect(lambda _i: (self.db.set_setting("cite_style", self.style.currentData()), self._refresh_cite()))
+        b1 = QToolButton()
+        b1.setText("Copy citation")
+        b1.setToolTip("In-text citation in the chosen style, e.g. (Doe & Roe, 2024) — paste into Word")
+        b1.clicked.connect(lambda: self._copy_cite(False))
+        b2 = QToolButton()
+        b2.setText("Copy reference")
+        b2.setToolTip("Formatted bibliography entry (with italics) — paste into Word")
+        b2.clicked.connect(lambda: self._copy_cite(True))
+        cite_row.addWidget(self.style)
+        cite_row.addWidget(b1)
+        cite_row.addWidget(b2)
+        cite_row.addStretch()
+        form.addRow("Style", cite_row)
+        form.addRow("Reference", self.cite_label)
         form.addRow("Cite key", self.bibkey)
         form.addRow("File", self.file_label)
 
@@ -299,6 +319,94 @@ class DetailPane(QWidget):
         lay.addLayout(row)
         return w
 
+    def _build_tasks(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        hint = QLabel("To-dos for this paper (read again, extract fields, discuss, verify citation…) with optional due date. "
+                      "Open tasks appear under ☐ Tasks in the sidebar.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.tasklist = QListWidget()
+        self.tasklist.itemChanged.connect(self._task_toggled)
+        self.tasklist.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tasklist.customContextMenuRequested.connect(self._task_menu)
+        lay.addWidget(self.tasklist, 1)
+        row = QHBoxLayout()
+        self.task_preset = QComboBox()
+        self.task_preset.setEditable(True)
+        self.task_preset.addItems(self.db.TASK_PRESETS)
+        self.task_preset.setCurrentText("")
+        self.task_preset.lineEdit().setPlaceholderText("task…")
+        from PySide6.QtWidgets import QDateEdit
+        from PySide6.QtCore import QDate
+        self.task_due = QDateEdit()
+        self.task_due.setCalendarPopup(True)
+        self.task_due.setDisplayFormat("yyyy-MM-dd")
+        self.task_due.setSpecialValueText("no date")
+        self.task_due.setMinimumDate(QDate(2000, 1, 1))
+        self.task_due.setDate(QDate(2000, 1, 1))
+        add = QPushButton("＋ Add")
+        add.clicked.connect(self._add_task)
+        row.addWidget(self.task_preset, 1)
+        row.addWidget(self.task_due)
+        row.addWidget(add)
+        lay.addLayout(row)
+        return w
+
+    def reload_tasks(self):
+        self.tasklist.blockSignals(True)
+        self.tasklist.clear()
+        if self.paper:
+            import datetime
+            today = datetime.date.today().isoformat()
+            for t in self.db.tasks_of(self.paper.id):
+                due = f"  · due {t['due']}" if t["due"] else ""
+                it = QListWidgetItem(t["text"] + due)
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                it.setCheckState(Qt.Checked if t["done"] else Qt.Unchecked)
+                it.setData(Qt.UserRole, t)
+                if t["due"] and t["due"] < today and not t["done"]:
+                    it.setForeground(QColor("#c0392b"))
+                self.tasklist.addItem(it)
+        self.tasklist.blockSignals(False)
+
+    def _add_task(self):
+        text = self.task_preset.currentText().strip()
+        if not self.paper or not text:
+            return
+        d = self.task_due.date()
+        due = d.toString("yyyy-MM-dd") if d.year() > 2000 else None
+        self.db.add_task(self.paper.id, text, due)
+        self.task_preset.setCurrentText("")
+        self.reload_tasks()
+        self.paper_saved.emit(self.paper.id)
+
+    def _task_toggled(self, it):
+        t = it.data(Qt.UserRole)
+        self.db.update_task(t["id"], done=1 if it.checkState() == Qt.Checked else 0)
+        self.reload_tasks()
+        self.paper_saved.emit(self.paper.id)
+
+    def _task_menu(self, pos):
+        it = self.tasklist.itemAt(pos)
+        if not it:
+            return
+        t = it.data(Qt.UserRole)
+        m = QMenu(self)
+        m.addAction(QAction("Edit…", self, triggered=lambda: self._edit_task(t)))
+        m.addAction(QAction("Delete", self, triggered=lambda: (self.db.delete_task(t["id"]), self.reload_tasks(), self.paper_saved.emit(self.paper.id))))
+        m.exec(self.tasklist.viewport().mapToGlobal(pos))
+
+    def _edit_task(self, t):
+        text, ok = QInputDialog.getText(self, "Edit task", "Task:", text=t["text"])
+        if not ok or not text.strip():
+            return
+        due, ok2 = QInputDialog.getText(self, "Due date", "Due (YYYY-MM-DD, empty = none):", text=t["due"] or "")
+        self.db.update_task(t["id"], text=text.strip(), due=(due.strip() or None) if ok2 else t["due"])
+        self.reload_tasks()
+
     def reload_questions(self):
         self.qlist.clear()
         if not self.paper:
@@ -382,8 +490,7 @@ class DetailPane(QWidget):
         self.abstract.setPlainText(paper.abstract)
         self.summary.setPlainText(paper.summary)
         self.notes.setPlainText(paper.notes)
-        from paperdesk.core.exporters import _short_cite
-        self.cite_label.setText(_short_cite(paper))
+        self._refresh_cite()
         self.bibkey.setText(paper.bibkey)
         self.summary.refresh_papers()
         self.notes.refresh_papers()
@@ -412,6 +519,7 @@ class DetailPane(QWidget):
             self.file_label.setText(self.file_label.text() + f"\nReading log: {len(sess)} session(s), {mins} min, last {sess[0]['started'][:16]}")
         self.reload_links()
         self.reload_questions()
+        self.reload_tasks()
         self._loading = False
 
     def reload_links(self):
@@ -463,6 +571,30 @@ class DetailPane(QWidget):
             self.db.add_link(a, b, dlg.relation.currentData(), dlg.note.text().strip())
             self.reload_links()
             self.paper_saved.emit(self.paper.id)
+
+    def _refresh_cite(self):
+        if not self.paper:
+            return
+        try:
+            entries = cite.format_bibliography([self.paper], self.style.currentData() or "apa")
+            self.cite_label.setText(cite.html_to_text(entries[0][1]) if entries else "")
+        except Exception as e:  # noqa: BLE001
+            self.cite_label.setText(f"(style error: {e})")
+
+    def _copy_cite(self, full: bool):
+        if not self.paper:
+            return
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtWidgets import QApplication
+        style = self.style.currentData() or "apa"
+        try:
+            html = cite.format_bibliography([self.paper], style)[0][1] if full else cite.format_citation([self.paper], style)
+        except Exception as e:  # noqa: BLE001
+            html = f"(style error: {e})"
+        md = QMimeData()
+        md.setHtml(html)
+        md.setText(cite.html_to_text(html))
+        QApplication.clipboard().setMimeData(md)
 
     def _save_bibkey(self):
         if self.paper and not self._loading:

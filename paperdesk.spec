@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files
 a = Analysis(
     ["paperdesk/app.py"],
     pathex=["."],
-    datas=[("paperdesk/core/schema.sql", "paperdesk/core")] + collect_data_files("pypdf"),
+    datas=[("paperdesk/core/schema.sql", "paperdesk/core"), ("paperdesk/resources/csl", "paperdesk/resources/csl")] + collect_data_files("pypdf") + collect_data_files("citeproc"),
     hiddenimports=["PySide6.QtPdf", "PySide6.QtPdfWidgets"],
     excludes=["PySide6.QtNetwork", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
               "PySide6.QtWebSockets", "PySide6.QtBluetooth", "PySide6.QtNfc", "PySide6.QtRemoteObjects",

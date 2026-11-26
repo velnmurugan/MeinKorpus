@@ -8,7 +8,7 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
-## Features (v0.6)
+## Features (v0.7)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -41,6 +41,18 @@ you own. The optional AI features run a local model on your own GPU through Olla
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Formatted citations (CSL, offline)** — Info tab: choose a style (APA 7, APA 6, DIN 1505-2, IEEE, Chicago
+  author-date, Harvard, DGPs), *Copy citation* → `(Doe & Roe, 2024)`, *Copy reference* → formatted entry with
+  italics; paste into Word. *Export → Formatted bibliography* (HTML opens in Word) and *Copy formatted
+  bibliography* (Ctrl+Shift+C) for the selection. Drop extra `.csl` files into `<data folder>/csl/`.
+- **Duplicate finder** (*Paper → Find duplicates*) — same DOI/title or very similar title with same author/year;
+  pick the record to keep, everything else (tags, collections, notes, highlights, fields, links, questions, tasks)
+  is merged into it.
+- **Tasks per paper** (*Tasks* tab) — presets (read again, extract fields, discuss with supervisor, verify
+  citation…) with due dates; sidebar ☐ Tasks shows papers with open tasks and overdue count.
+- **PDF annotations both ways** — highlights/notes made in Acrobat, Zotero etc. are imported automatically when a
+  PDF is added (colours map to facets); *Paper → Export PDF with annotations* writes your highlights (with facet
+  label and comment) into a copy of the PDF as standard annotations, readable in any viewer.
 - **Local AI assistant (optional, off by default)** — *AI* tab / menu *AI*. Runs through Ollama on your GPU;
   PaperDesk refuses any host but 127.0.0.1. Default models for an 8 GB card: `qwen3:8b` (≈5.2 GB) for
   generation and `bge-m3` (≈1.2 GB, German + English) for embeddings; `qwen3.5:9b` selectable. Models are
@@ -220,6 +232,10 @@ paperdesk/
   ai/setup.py       detect/start Ollama, model pulls, VRAM estimate
   ai/fake.py        offline stand-in (PAPERDESK_FAKE_AI=1, tests)
   core/notes.py     citation resolution, templates, chapter bundle
+  core/cite.py      CSL formatting (citeproc-py), bundled styles in resources/csl
+  core/dupes.py     duplicate detection + merge
+  core/pdfannots.py PDF annotation import/export
+  ui/dupes_dialog.py duplicate finder dialog
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py
 paperdesk.spec      PyInstaller build spec

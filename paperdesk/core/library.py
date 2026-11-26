@@ -58,6 +58,11 @@ def import_pdf(db: Database, src: Path, *, copy: bool = True, tags: list[str] | 
         db.store_text(existing.id, pdfmeta.page_texts(dest))
         if tags:
             db.set_tags(existing.id, list(set(existing.tags) | set(tags)))
+        try:
+            from paperdesk.core import pdfannots
+            pdfannots.import_into(db, existing.id, dest)
+        except Exception:
+            pass
         return ImportResult(src, existing.id)
 
     pid = db.add_paper(
@@ -73,6 +78,11 @@ def import_pdf(db: Database, src: Path, *, copy: bool = True, tags: list[str] | 
     db.store_text(pid, pdfmeta.page_texts(dest))
     if tags:
         db.set_tags(pid, tags)
+    try:  # existing Acrobat/Zotero highlights become PaperDesk highlights
+        from paperdesk.core import pdfannots
+        pdfannots.import_into(db, pid, dest)
+    except Exception:
+        pass
     return ImportResult(src, pid)
 
 

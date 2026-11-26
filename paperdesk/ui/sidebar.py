@@ -46,6 +46,12 @@ class Sidebar(QTreeWidget):
         self._leaf(lib, f"★ Favourites ({c.get('starred', 0)})", "starred", None)
         if c.get("no_pdf"):
             self._leaf(lib, f"Missing PDF ({c['no_pdf']})", "no_pdf", None)
+        tc = self.db.task_counts()
+        if tc["open"]:
+            lab = f"☐ Tasks ({tc['open']}" + (f", {tc['overdue']} overdue" if tc["overdue"] else "") + ")"
+            it = self._leaf(lib, lab, "tasks", None)
+            if tc["overdue"]:
+                it.setForeground(0, QColor("#c0392b"))
         due = self.db.due_count()
         it = self._leaf(lib, f"⟳ Review due ({due})", "review", None)
         it.setToolTip(0, "Self-test questions due today — click to start a review session")

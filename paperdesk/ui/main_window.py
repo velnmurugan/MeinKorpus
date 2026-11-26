@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk import APP_NAME, __version__
-from paperdesk.core import citations, exporters, importers, library, notes, paths
+from paperdesk.core import cite, citations, exporters, importers, library, notes, paths, pdfannots
 from paperdesk.core.db import STATUS_LABELS, Database, Paper
 from paperdesk.ui.collection_pane import CollectionPane
 from paperdesk.ui.detail_pane import DetailPane
@@ -20,6 +20,7 @@ from paperdesk.ui.paper_table import PaperTable
 from paperdesk.ui.pdf_viewer import PdfViewer
 from paperdesk.ui.review_dialog import ReviewDialog
 from paperdesk.ui.ai_panel import AIPanel, AISettingsDialog
+from paperdesk.ui.dupes_dialog import DupesDialog
 from paperdesk.ui.sidebar import Sidebar
 
 
@@ -151,6 +152,11 @@ class MainWindow(QMainWindow):
         self.a_external = act("Open in system viewer", self._open_external, "Ctrl+Shift+R")
         self.a_delete = act("Remove", self._delete_selected, "Delete")
         self.a_detect = act("Detect citations between papers", self._detect_citations)
+        self.a_dupes = act("Find duplicates…", self._find_dupes)
+        self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
+        self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
+        self.a_exp_bibl = act("Formatted bibliography (HTML / text)…", self._export_bibliography)
+        self.a_copy_bibl = act("Copy formatted bibliography", self._copy_bibliography, "Ctrl+Shift+C", "Formatted references of the selection in the chosen style → paste into Word")
         self.a_folder = act("Open library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
         self.a_find = act("Find", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F")
         self.a_about = act("About", self._about)
@@ -175,7 +181,7 @@ class MainWindow(QMainWindow):
             tb.addAction(a)
         tb.addSeparator()
         exp_btn = QMenu("Export", self)
-        for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_table, self.a_exp_matrix, None, self.a_chapter, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
+        for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_bibl, self.a_copy_bibl, self.a_exp_table, self.a_exp_matrix, None, self.a_chapter, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
             exp_btn.addSeparator() if a is None else exp_btn.addAction(a)
         self.export_menu = exp_btn
         exp_act = QAction("Export ▾", self)
@@ -201,6 +207,10 @@ class MainWindow(QMainWindow):
             p.addAction(QAction(f"Mark as {label}", self, triggered=lambda _, k=key: self._set_status(k)))
         p.addSeparator()
         p.addAction(self.a_detect)
+        p.addAction(self.a_dupes)
+        p.addSeparator()
+        p.addAction(self.a_annot_in)
+        p.addAction(self.a_annot_out)
         v = m.addMenu("&View")
         v.addAction(self.a_find)
         v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
@@ -368,6 +378,8 @@ class MainWindow(QMainWindow):
             f["has_pdf"] = False
         elif kind == "starred":
             f["order"] = "rating DESC, added_at DESC"
+        elif kind == "tasks":
+            f["ids"] = self.db.papers_with_open_tasks()
         self.table.set_filter(**f)
         if kind == "starred":
             self.table.model_.papers = [p for p in self.table.model_.papers if p.rating >= 4]
@@ -553,6 +565,62 @@ class MainWindow(QMainWindow):
         self._status(f"Citation detection: {n} new link(s).")
         if n:
             self.right.setCurrentWidget(self.graph)
+
+    def _find_dupes(self):
+        self.details.flush()
+        d = DupesDialog(self.db, self)
+        d.exec()
+        if d.merged:
+            self.details.load(None)
+            self.viewer.load(None)
+            self._refresh_all()
+            self._status(f"Merged {d.merged} duplicate record(s).")
+
+    def _import_annots(self):
+        p = self.table.current_paper()
+        if not p or not p.file_path:
+            return
+        n = pdfannots.import_into(self.db, p.id, p.abs_path)
+        self.viewer.reload_highlights()
+        self._refresh_all(keep_id=p.id)
+        self._status(f"Imported {n} annotation(s) from the PDF.")
+
+    def _export_annots(self):
+        p = self.table.current_paper()
+        if not p or not p.file_path:
+            return
+        path = self._save_as("Export PDF with annotations", f"{Path(p.file_path).stem}_annotated.pdf", "PDF (*.pdf)")
+        if path:
+            n = pdfannots.export_into(self.db, p.id, p.abs_path, path)
+            self._status(f"Wrote {n} annotation(s) → {path}")
+
+    def _bibliography_html(self, papers: list[Paper]) -> str:
+        style = self.db.get_setting("cite_style", "apa")
+        entries = cite.format_bibliography(papers, style)
+        return "\n".join(f"<p>{h}</p>" for _p, h in entries)
+
+    def _copy_bibliography(self):
+        papers = self._scope()
+        if not papers:
+            return
+        from PySide6.QtCore import QMimeData
+        html = self._bibliography_html(papers)
+        md = QMimeData()
+        md.setHtml(html)
+        md.setText("\n".join(cite.html_to_text(x) for x in html.split("\n")))
+        QApplication.clipboard().setMimeData(md)
+        self._status(f"Copied {len(papers)} formatted reference(s) ({self.db.get_setting('cite_style', 'apa')}).")
+
+    def _export_bibliography(self):
+        papers = self._scope()
+        path = self._save_as("Export formatted bibliography", "bibliography.html", "HTML (opens in Word) (*.html);;Text (*.txt)")
+        if path and papers:
+            html = self._bibliography_html(papers)
+            if path.suffix.lower() == ".txt":
+                path.write_text("\n".join(cite.html_to_text(x) for x in html.split("\n")), encoding="utf-8")
+            else:
+                path.write_text(f"<html><head><meta charset='utf-8'></head><body>{html}</body></html>", encoding="utf-8")
+            self._status(f"Exported bibliography ({len(papers)}) → {path}")
 
     def _table_menu(self, pos):
         p = self.table.current_paper()

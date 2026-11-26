@@ -1,6 +1,6 @@
 [project]
 name = "paperdesk"
-version = "0.6.0"
+version = "0.7.0"
 description = "Offline desktop paper library: PDFs, tags, reading lists, notes. No network access."
 requires-python = ">=3.10"
 dependencies = [
@@ -8,6 +8,7 @@ dependencies = [
     "pypdf>=4.0",
     "openpyxl>=3.1",
     "numpy>=1.24",
+    "citeproc-py>=0.6",
 ]
 
 [project.scripts]
@@ -21,4 +22,4 @@ build-backend = "setuptools.build_meta"
 include = ["paperdesk*"]
 
 [tool.setuptools.package-data]
-paperdesk = ["core/schema.sql"]
+paperdesk = ["core/schema.sql", "resources/csl/*.csl", "resources/csl/*.xml"]
