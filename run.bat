@@ -17,10 +17,10 @@ where python >nul 2>nul || (
 if not exist .venv (
     echo [1/3] Creating Python environment...
     python -m venv .venv || (echo Could not create venv & pause & exit /b 1)
-    echo [2/3] Installing packages (PySide6, pypdf, openpyxl, numpy)...
     .venv\Scripts\python -m pip install --upgrade pip >nul
-    .venv\Scripts\pip install -e . || (echo pip install failed & pause & exit /b 1)
 )
+echo [2/3] Checking Python packages (PySide6, pypdf, openpyxl, numpy)...
+.venv\Scripts\pip install -q -e . || (echo pip install failed & pause & exit /b 1)
 
 rem ---- Ollama (local AI). Optional: the app runs without it; AI features stay off.
 set OLLAMA_EXE=
@@ -40,5 +40,7 @@ if not "%OLLAMA_EXE%"=="" (
     curl -s -o nul http://127.0.0.1:11434/api/tags 2>nul || start "" /b "%OLLAMA_EXE%" serve
 )
 
+rem ---- launch; if it dies at once, show the error instead of nothing
+.venv\Scripts\python -c "import paperdesk.app" || (echo PaperDesk failed to import. Run run_debug.bat to see the error. & pause & exit /b 1)
 start "" .venv\Scripts\pythonw -m paperdesk
 endlocal
