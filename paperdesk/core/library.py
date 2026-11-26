@@ -128,6 +128,8 @@ def remove_paper(db: Database, paper_id: int, delete_file: bool = True) -> None:
 
 # ------------------------------------------------------------------ BibTeX
 def _bib_key(p: Paper) -> str:
+    if p.bibkey:
+        return p.bibkey
     last = p.first_author.split()[-1] if p.first_author else "unknown"
     word = next((w for w in re.findall(r"[A-Za-z]{4,}", p.title) if w.lower() not in {"with", "from", "that", "this", "using", "towards", "toward"}), "paper")
     return _safe_name(f"{last}{p.year or ''}{word.lower()}", 60)

@@ -11,8 +11,9 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk import APP_NAME, __version__
-from paperdesk.core import citations, exporters, importers, library, paths
+from paperdesk.core import citations, exporters, importers, library, notes, paths
 from paperdesk.core.db import STATUS_LABELS, Database, Paper
+from paperdesk.ui.collection_pane import CollectionPane
 from paperdesk.ui.detail_pane import DetailPane
 from paperdesk.ui.graph_view import GraphView
 from paperdesk.ui.paper_table import PaperTable
@@ -34,6 +35,7 @@ class MainWindow(QMainWindow):
         self.details = DetailPane(db)
         self.viewer = PdfViewer(db)
         self.graph = GraphView(db)
+        self.collection = CollectionPane(db)
 
         self.search = QLineEdit()
         self.search.setObjectName("search")
@@ -74,6 +76,8 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.details, "Details")
         self.right.addTab(self.viewer, "Read PDF")
         self.right.addTab(self.graph, "Graph")
+        self.right.addTab(self.collection, "Collection")
+        self.right.setTabEnabled(3, False)
         self.right.currentChanged.connect(self._on_right_tab)
 
         split = QSplitter(Qt.Horizontal)
@@ -91,7 +95,7 @@ class MainWindow(QMainWindow):
         self._build_toolbar_and_menus()
 
         # --- wiring
-        self.sidebar.selection_changed.connect(lambda *_: self._apply_filter())
+        self.sidebar.selection_changed.connect(self._on_sidebar)
         self.sidebar.data_changed.connect(self._refresh_all)
         self.sidebar.papers_dropped.connect(self._on_drop_to_sidebar)
         self.table.current_paper_changed.connect(self._on_paper)
@@ -101,6 +105,9 @@ class MainWindow(QMainWindow):
         self.details.paper_saved.connect(self._after_save)
         self.details.open_paper.connect(self._jump_to)
         self.details.detect_requested.connect(self._detect_citations)
+        self.details.open_collection.connect(self._open_collection)
+        self.collection.open_paper.connect(self._jump_to)
+        self.collection.data_changed.connect(lambda: self.table.reload())
         self.viewer.notes_changed.connect(self.details.set_notes_external)
         self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
         self.graph.paper_selected.connect(lambda pid: self.table.select_paper(pid))
@@ -149,6 +156,7 @@ class MainWindow(QMainWindow):
         self.a_exp_hl = act("Highlights report (.md)…", self._export_highlights)
         self.a_exp_json = act("Everything as JSON…", self._export_json)
         self.a_backup = act("Full backup (.zip with PDFs)…", self._export_backup)
+        self.a_chapter = act("Chapter bundle for this collection (.md + .bib + evidence + matrix)…", self._export_chapter)
 
         for a in (self.a_import, self.a_import_dir, self.a_new_list):
             tb.addAction(a)
@@ -157,7 +165,7 @@ class MainWindow(QMainWindow):
             tb.addAction(a)
         tb.addSeparator()
         exp_btn = QMenu("Export", self)
-        for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_table, self.a_exp_matrix, None, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
+        for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_table, self.a_exp_matrix, None, self.a_chapter, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
             exp_btn.addSeparator() if a is None else exp_btn.addAction(a)
         self.export_menu = exp_btn
         exp_act = QAction("Export ▾", self)
@@ -352,6 +360,21 @@ class MainWindow(QMainWindow):
             self.table.model_.layoutChanged.emit()
         self.count_label.setText(f"{self.table.proxy.rowCount()} papers")
 
+    def _on_sidebar(self, kind: str, value):
+        self._apply_filter()
+        if kind == "list":
+            self.collection.load(value)
+            self.right.setTabEnabled(3, True)
+            self.right.setCurrentWidget(self.collection)
+        else:
+            self.collection.load(None)
+            self.right.setTabEnabled(3, False)
+            if self.right.currentWidget() is self.collection:
+                self.right.setCurrentWidget(self.details)
+
+    def _open_collection(self, list_id: int):
+        self.sidebar._select(("list", list_id))
+
     def _refresh_all(self, keep_id: int | None = None):
         self.sidebar.refresh()
         self.details.set_known_tags([(t["name"], t["color"]) for t in self.db.all_tags()])
@@ -360,6 +383,10 @@ class MainWindow(QMainWindow):
             self.table.reload(keep_id)
         if self.right.currentWidget() is self.graph:
             self.graph.rebuild()
+        kind, value = self.sidebar.current_selection()
+        if kind == "list" and self.collection.list_id == value:
+            self.collection.flush()
+            self.collection.load(value)
 
     def _after_save(self, pid: int):
         self.sidebar.refresh()
@@ -381,19 +408,24 @@ class MainWindow(QMainWindow):
     def _on_right_tab(self, idx: int):
         self.details.flush()
         self.viewer.flush()
+        self.collection.flush()
         sizes = self.split.sizes()
         total = sum(sizes)
         w = self.right.widget(idx)
-        if w is self.viewer or w is self.graph:
+        if w is self.viewer or w is self.graph or w is self.collection:
             if self._browse_sizes is None:
                 self._browse_sizes = sizes
             mid = max(260, int(total * 0.22))
             self.split.setSizes([sizes[0], mid, total - sizes[0] - mid])
             if w is self.graph:
                 self.graph.rebuild()
+            if w is self.collection and self.collection.list_id is not None:
+                self.collection.load(self.collection.list_id)
         elif self._browse_sizes:
             self.split.setSizes(self._browse_sizes)
             self._browse_sizes = None
+        if w is self.details and self.details.paper:
+            self.details.reload_links()
 
     def _open_reader(self, paper: Paper | None):
         if not paper:
@@ -550,6 +582,19 @@ class MainWindow(QMainWindow):
             n = exporters.export_markdown_folder(self.db, papers, Path(d))
             self._status(f"Wrote {n} Markdown files → {d}")
 
+    def _export_chapter(self):
+        kind, value = self.sidebar.current_selection()
+        if kind != "list":
+            QMessageBox.information(self, "Chapter bundle", "Select a collection in the sidebar first.")
+            return
+        self.collection.flush()
+        d = QFileDialog.getExistingDirectory(self, "Folder for the chapter bundle", str(Path.home()))
+        if d:
+            resolved = QMessageBox.question(self, "Citations", "Keep pandoc citations [@key] (Yes) or resolve them to (Author, Year) text (No)?",
+                                            QMessageBox.Yes | QMessageBox.No) == QMessageBox.No
+            files = notes.export_chapter_bundle(self.db, value, Path(d), resolved=resolved)
+            self._status("Chapter bundle: " + ", ".join(f.name for f in files))
+
     def _export_markdown(self):
         self.details.flush()
         p = self.table.current_paper()
@@ -602,6 +647,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self.details.flush()
         self.viewer.flush()
+        self.collection.flush()
         self.viewer.load(None)
         self.db.close()
         super().closeEvent(e)

@@ -122,6 +122,39 @@ def test_importers_exporters(tmp_path: Path):
     db.close()
 
 
+def test_notes_features(tmp_path: Path):
+    from paperdesk.core import notes
+    db = Database(tmp_path / "n.sqlite3")
+    a = library.add_reference(db, title="Hint Ladders in Tutoring", authors="Doe, Jane; Roe, Max", year=2022)
+    b = library.add_reference(db, title="Hint Ladders Revisited", authors="Doe, Jane", year=2022)
+    ka, kb = db.get_paper(a).bibkey, db.get_paper(b).bibkey
+    assert ka == "doe2022hint" and kb == "doe2022hintb"          # unique keys
+    assert db.set_bibkey(b, "doe2022rev") and not db.set_bibkey(a, "doe2022rev")
+    text = f"Shown by [@{ka}, p. 3] and @doe2022rev, cf. [-@{ka}] and [@missing]."
+    assert notes.cited_keys(text) == [ka, "doe2022rev", "missing"]
+    r = notes.resolve_citations(db, text)
+    assert "(Doe & Roe, 2022, p. 3)" in r and "Doe (2022)" in r and "(2022)" in r and "?@missing" in r
+    lid = db.create_list("Ch2")
+    db.add_to_list(lid, a)
+    db.set_list_notes(lid, text)
+    c = db.add_claim(lid, "Hints help")
+    db.set_claim_paper(c, a, "supports", "RCT")
+    db.set_claim_paper(c, b, "contradicts")
+    kinds = {x["kind"] for x in db.backlinks(a)}
+    assert kinds == {"collection", "claim"}
+    md = notes.claims_markdown(db, lid)
+    assert f"[@{ka}] (RCT)" in md and "[@doe2022rev]" in md
+    db.add_highlight(a, 2, "a   quoted\npassage", rects=[[0, 0, 1, 1]])
+    h = db.highlights_for_papers([a])[0]
+    assert notes.quote_block(h) == f'> "a quoted passage" [@{ka}, p. 3]\n'
+    files = notes.export_chapter_bundle(db, lid, tmp_path / "bundle")
+    names = {f.name for f in files}
+    assert {"Ch2.md", "Ch2.bib", "Ch2_evidence.md", "Ch2_matrix.xlsx"} <= names
+    bib = (tmp_path / "bundle" / "Ch2.bib").read_text()
+    assert f"@article{{{ka}," in bib and "@article{doe2022rev," in bib   # cited + collection papers
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast

@@ -122,6 +122,23 @@ CREATE TRIGGER IF NOT EXISTS paper_text_ad AFTER DELETE ON paper_text BEGIN
     INSERT INTO paper_text_fts(paper_text_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
 END;
 
+-- Claims (arguments) per collection with supporting / contradicting papers.
+CREATE TABLE IF NOT EXISTS claims (
+    id         INTEGER PRIMARY KEY,
+    list_id    INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    position   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS claim_papers (
+    claim_id INTEGER NOT NULL REFERENCES claims(id)  ON DELETE CASCADE,
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    stance   TEXT NOT NULL DEFAULT 'supports',    -- supports | contradicts | mixed
+    note     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (claim_id, paper_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

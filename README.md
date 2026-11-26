@@ -7,7 +7,7 @@ full-text search, and BibTeX export.
 **No network access.** The app contains no networking code (enforced by a test), talks to no
 server, and phones nothing home. Everything is stored in one folder you own.
 
-## Features (v0.3)
+## Features (v0.4)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -40,6 +40,22 @@ server, and phones nothing home. Everything is stored in one folder you own.
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Collection workspace** (select a collection → *Collection* tab):
+  - *Synthesis* — Markdown notes for the theme/chapter. Type `@` to cite a paper → `[@doe2024hint]`
+    (pandoc syntax; `[@key, p. 4]`, `[-@key]` for year only). Ctrl+P preview resolves to (Doe et al., 2024).
+    Template button gives a review-chapter skeleton (scope, state of research, tensions, gap).
+  - *Evidence* — every highlight/note of the collection's papers; click inserts it as a block quote
+    with citation and page. Right-click → attach to a claim.
+  - *Claims* — the arguments you intend to make, each with supporting / contradicting / mixed papers
+    and a note. "Insert claims table" or a claim sentence with citations into the synthesis.
+  - *Matrix* — the paper × review-fields table, editable in place.
+  - *Export → Chapter bundle* writes `<name>.md` (synthesis + claims table + matrix), `<name>.bib`
+    (every cited paper + the collection), `<name>_evidence.md`, `<name>_matrix.xlsx` — ready for
+    pandoc / LaTeX / Word.
+- **@-citations everywhere**: paper Summary and Notes also complete `@`; a paper's *Related* tab lists
+  "Mentioned in" backlinks (collections, claims, other papers' notes). Citation keys are generated
+  (author+year+word, unique) and editable in Info.
+- **Summary template** (Contribution / RQ / Method / Findings / Critique / Relevance) via one button.
 - **Reference-only records**: import references without PDF (shown in italics, "Missing PDF" smart view),
   attach a PDF later — by hand or *File → Attach PDFs from folder to references* (matches by DOI/title).
 - **Import**: BibTeX (.bib, incl. Zotero's `file` field → PDFs attached), RIS, CSV (header names are
@@ -118,6 +134,7 @@ python -m pytest tests -q
 | Reader: zoom | Ctrl+wheel, Ctrl+/- |
 | Import references file | Ctrl+Alt+I |
 | Show graph | Ctrl+G |
+| Notes: preview with resolved citations | Ctrl+P |
 
 ## Roadmap
 
@@ -146,6 +163,9 @@ paperdesk/
   ui/pdf_viewer.py  reader toolbar + split side panel
   ui/tag_editor.py  tag chips / completer / dropdown
   ui/graph_view.py  citation / relation graph
+  ui/cite_editor.py Markdown editor with @-citation completion + preview
+  ui/collection_pane.py synthesis / evidence / claims / matrix workspace
+  core/notes.py     citation resolution, templates, chapter bundle
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py
 paperdesk.spec      PyInstaller build spec

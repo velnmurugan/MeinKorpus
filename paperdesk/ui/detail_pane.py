@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk.core.db import PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
+from paperdesk.core import notes as notes_core
+from paperdesk.ui.cite_editor import CiteTextEdit
 from paperdesk.ui.tag_editor import TagEditor
 from paperdesk.ui.widgets import StarRating
 
@@ -18,6 +20,7 @@ ENTRY_TYPES = ["article", "inproceedings", "book", "incollection", "phdthesis", 
 class DetailPane(QWidget):
     paper_saved = Signal(int)
     open_paper = Signal(int)          # jump to another paper (from Related tab)
+    open_collection = Signal(int)     # jump to a collection (backlink)
     detect_requested = Signal()       # run citation detection
 
     def __init__(self, db: Database, parent=None):
@@ -78,6 +81,9 @@ class DetailPane(QWidget):
         self.cite_label = QLineEdit()
         self.cite_label.setReadOnly(True)
         self.cite_label.setObjectName("muted")
+        self.bibkey = QLineEdit()
+        self.bibkey.setPlaceholderText("citation key for @-citations and BibTeX")
+        self.bibkey.editingFinished.connect(self._save_bibkey)
 
         form.addRow("Title", self.title)
         form.addRow("Authors", self.authors)
@@ -100,6 +106,7 @@ class DetailPane(QWidget):
         form.addRow("Tags", self.tags)
         form.addRow("Abstract", self.abstract)
         form.addRow("Cite as", self.cite_label)
+        form.addRow("Cite key", self.bibkey)
         form.addRow("File", self.file_label)
 
         for w_ in (self.authors, self.venue, self.doi, self.url, self.volume, self.pages):
@@ -123,15 +130,23 @@ class DetailPane(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 4, 4, 4)
-        hint = QLabel({"summary": "Your own summary (Markdown): contribution, method, result, what it means for your work.",
-                       "notes": "Free notes, quotes, criticism, to-dos (Markdown). Also editable in the reader."}[field])
+        hint = QLabel({"summary": "Your own summary (Markdown): contribution, method, result, what it means for your work. Type @ to cite another paper.",
+                       "notes": "Free notes, quotes, criticism, to-dos (Markdown). Also editable in the reader. Type @ to cite another paper."}[field])
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        edit = QPlainTextEdit()
+        edit = CiteTextEdit(self.db)
         edit.setPlaceholderText("Write here…")
         edit.textChanged.connect(self._dirty)
         setattr(self, field, edit)
-        lay.addWidget(hint)
+        head = QHBoxLayout()
+        head.addWidget(hint, 1)
+        if field == "summary":
+            tpl = QToolButton()
+            tpl.setText("Insert template")
+            tpl.setToolTip("Structured summary template: contribution, RQ, method, findings, critique, relevance")
+            tpl.clicked.connect(lambda: edit.insert_at_cursor(notes_core.SUMMARY_TEMPLATE))
+            head.addWidget(tpl)
+        lay.addLayout(head)
         lay.addWidget(edit)
         return w
 
@@ -202,6 +217,13 @@ class DetailPane(QWidget):
         self.links.setContextMenuPolicy(Qt.CustomContextMenu)
         self.links.customContextMenuRequested.connect(self._link_menu)
         lay.addWidget(self.links)
+        self.backlinks_label = QLabel("<b>Mentioned in</b>")
+        lay.addWidget(self.backlinks_label)
+        self.backlinks = QListWidget()
+        self.backlinks.setMaximumHeight(140)
+        self.backlinks.setToolTip("Collections, claims and paper notes that cite this paper via @key")
+        self.backlinks.itemDoubleClicked.connect(self._open_backlink)
+        lay.addWidget(self.backlinks)
         row = QHBoxLayout()
         add = QPushButton("＋ Add relation…")
         add.clicked.connect(self._add_link)
@@ -245,6 +267,9 @@ class DetailPane(QWidget):
         self.notes.setPlainText(paper.notes)
         from paperdesk.core.exporters import _short_cite
         self.cite_label.setText(_short_cite(paper))
+        self.bibkey.setText(paper.bibkey)
+        self.summary.refresh_papers()
+        self.notes.refresh_papers()
         if paper.file_path:
             self.file_label.setText(f"{paper.file_path}  ·  {paper.page_count} pages  ·  added {paper.added_at[:10]}")
         else:
@@ -267,6 +292,21 @@ class DetailPane(QWidget):
             it = QListWidgetItem(f"{arrow} {label}: {l['other_title'][:90]}" + ("  (auto)" if l["auto"] else "") + (f"\n   {l['note']}" if l["note"] else ""))
             it.setData(Qt.UserRole, l)
             self.links.addItem(it)
+        self.backlinks.clear()
+        for b in self.db.backlinks(self.paper.id):
+            icon = {"collection": "📁", "claim": "⚖", "paper": "📄"}[b["kind"]]
+            it = QListWidgetItem(f"{icon} {b['name'][:90]}")
+            it.setData(Qt.UserRole, b)
+            self.backlinks.addItem(it)
+        self.backlinks_label.setVisible(self.backlinks.count() > 0)
+        self.backlinks.setVisible(self.backlinks.count() > 0)
+
+    def _open_backlink(self, it):
+        b = it.data(Qt.UserRole)
+        if b["kind"] == "paper":
+            self.open_paper.emit(b["id"])
+        else:
+            self.open_collection.emit(b["id"])
 
     def _link_menu(self, pos):
         it = self.links.itemAt(pos)
@@ -287,6 +327,14 @@ class DetailPane(QWidget):
             self.db.add_link(a, b, dlg.relation.currentData(), dlg.note.text().strip())
             self.reload_links()
             self.paper_saved.emit(self.paper.id)
+
+    def _save_bibkey(self):
+        if self.paper and not self._loading:
+            key = self.bibkey.text().strip()
+            if key != self.paper.bibkey and not self.db.set_bibkey(self.paper.id, key):
+                self.bibkey.setText(self.paper.bibkey)
+            else:
+                self.paper = self.db.get_paper(self.paper.id)
 
     def _dirty(self, *_):
         if not self._loading and self.paper:

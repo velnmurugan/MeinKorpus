@@ -11,6 +11,7 @@ from typing import Iterable, Optional
 
 from paperdesk.core import paths
 
+SCHEMA_VERSION = "4"
 STATUSES = ("to_read", "reading", "read")
 STATUS_LABELS = {"to_read": "To read", "reading": "Reading", "read": "Read"}
 PRIORITY_LABELS = {0: "–", 1: "Low", 2: "Medium", 3: "High"}
@@ -92,8 +93,11 @@ class Database:
             self.conn.execute("ALTER TABLE highlights ADD COLUMN kind TEXT NOT NULL DEFAULT 'highlight'")
         if "rects" not in hl:
             self.conn.execute("ALTER TABLE highlights ADD COLUMN rects TEXT NOT NULL DEFAULT '[]'")
-        if "parent_id" not in cols("lists"):
+        lc = cols("lists")
+        if "parent_id" not in lc:
             self.conn.execute("ALTER TABLE lists ADD COLUMN parent_id INTEGER REFERENCES lists(id) ON DELETE CASCADE")
+        if "notes" not in lc:
+            self.conn.execute("ALTER TABLE lists ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
         pc = cols("papers")
         for name, ddl in (("bibkey", "TEXT NOT NULL DEFAULT ''"), ("url", "TEXT NOT NULL DEFAULT ''"),
                           ("entry_type", "TEXT NOT NULL DEFAULT 'article'"), ("keywords", "TEXT NOT NULL DEFAULT ''"),
@@ -107,6 +111,138 @@ class Database:
         if not self.get_setting("review_fields"):
             import json
             self.set_setting("review_fields", json.dumps(DEFAULT_REVIEW_FIELDS))
+        self._check_fts()
+        self.ensure_bibkeys()
+
+    def _check_fts(self) -> None:
+        """External-content FTS tables must mirror their source rows, otherwise update triggers fail
+        with 'database disk image is malformed'. Rebuild once per schema upgrade and whenever the
+        integrity check complains."""
+        rebuild_all = self.get_setting("schema_version") != SCHEMA_VERSION
+        for fts in ("papers_fts", "paper_text_fts"):
+            ok = not rebuild_all
+            if ok:
+                try:
+                    self.conn.execute(f"INSERT INTO {fts}({fts}, rank) VALUES('integrity-check', 1)")
+                except sqlite3.DatabaseError:
+                    ok = False
+            if not ok:
+                self.conn.execute(f"INSERT INTO {fts}({fts}) VALUES('rebuild')")
+        self.set_setting("schema_version", SCHEMA_VERSION)
+        self.conn.commit()
+
+    # ---------------------------------------------------------------- bibkeys
+    def ensure_bibkeys(self) -> None:
+        """Every paper gets a unique citation key (author+year+word) used for @-citations."""
+        import re
+        taken = {r["bibkey"] for r in self.conn.execute("SELECT bibkey FROM papers WHERE bibkey != ''")}
+        for r in self.conn.execute("SELECT id, title, authors, year FROM papers WHERE bibkey = ''").fetchall():
+            first = r["authors"].split(";")[0].strip() if r["authors"] else ""
+            last = (first.split(",")[0] if "," in first else (first.split()[-1] if first else "unknown")).strip()
+            last = re.sub(r"[^a-z]", "", last.lower()) or "unknown"
+            words = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", r["title"]) if w.lower() not in
+                     {"with", "from", "that", "this", "using", "towards", "toward", "into", "their", "what", "when", "how"}]
+            base = f"{last}{r['year'] or ''}{words[0] if words else 'paper'}"
+            key, i = base, 1
+            while key in taken:
+                key = f"{base}{'abcdefghij'[i % 10]}"
+                i += 1
+            taken.add(key)
+            self.conn.execute("UPDATE papers SET bibkey = ? WHERE id = ?", (key, r["id"]))
+        self.conn.commit()
+
+    def paper_by_bibkey(self, key: str) -> Optional[Paper]:
+        row = self.conn.execute("SELECT id FROM papers WHERE bibkey = ?", (key,)).fetchone()
+        return self.get_paper(row["id"]) if row else None
+
+    def set_bibkey(self, paper_id: int, key: str) -> bool:
+        key = key.strip()
+        if not key or self.conn.execute("SELECT 1 FROM papers WHERE bibkey = ? AND id != ?", (key, paper_id)).fetchone():
+            return False
+        self.conn.execute("UPDATE papers SET bibkey = ? WHERE id = ?", (key, paper_id))
+        self.conn.commit()
+        return True
+
+    def backlinks(self, paper_id: int) -> list[dict]:
+        """Collections whose notes/claims cite this paper (via @bibkey), plus papers whose notes mention it."""
+        p = self.get_paper(paper_id)
+        if not p or not p.bibkey:
+            return []
+        needle = f"@{p.bibkey}"
+        out = [{"kind": "collection", "id": r["id"], "name": r["name"]}
+               for r in self.conn.execute("SELECT id, name FROM lists WHERE instr(notes, ?) > 0", (needle,))]
+        out += [{"kind": "claim", "id": r["list_id"], "name": r["text"][:80]}
+                for r in self.conn.execute("SELECT c.list_id, c.text FROM claims c JOIN claim_papers cp ON cp.claim_id = c.id WHERE cp.paper_id = ?", (paper_id,))]
+        out += [{"kind": "paper", "id": r["id"], "name": r["title"]}
+                for r in self.conn.execute("SELECT id, title FROM papers WHERE id != ? AND (instr(notes, ?) > 0 OR instr(summary, ?) > 0)", (paper_id, needle, needle))]
+        return out
+
+    # ---------------------------------------------------------- collection notes
+    def list_notes(self, list_id: int) -> str:
+        row = self.conn.execute("SELECT notes FROM lists WHERE id = ?", (list_id,)).fetchone()
+        return row["notes"] if row else ""
+
+    def set_list_notes(self, list_id: int, notes: str) -> None:
+        self.conn.execute("UPDATE lists SET notes = ? WHERE id = ?", (notes, list_id))
+        self.conn.commit()
+
+    def list_info(self, list_id: int) -> Optional[dict]:
+        row = self.conn.execute("SELECT * FROM lists WHERE id = ?", (list_id,)).fetchone()
+        return dict(row) if row else None
+
+    # ------------------------------------------------------------------ claims
+    def claims_of(self, list_id: int) -> list[dict]:
+        out = []
+        for r in self.conn.execute("SELECT * FROM claims WHERE list_id = ? ORDER BY position, id", (list_id,)):
+            d = dict(r)
+            d["papers"] = [dict(x) for x in self.conn.execute(
+                "SELECT cp.paper_id, cp.stance, cp.note, p.title, p.bibkey, p.authors, p.year FROM claim_papers cp "
+                "JOIN papers p ON p.id = cp.paper_id WHERE cp.claim_id = ? ORDER BY cp.stance, p.year", (r["id"],))]
+            out.append(d)
+        return out
+
+    def add_claim(self, list_id: int, text: str, note: str = "") -> int:
+        pos = self.conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM claims WHERE list_id = ?", (list_id,)).fetchone()[0]
+        cur = self.conn.execute("INSERT INTO claims (list_id, text, note, position) VALUES (?, ?, ?, ?)", (list_id, text.strip(), note, pos))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_claim(self, claim_id: int, **fields) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self.conn.execute(f"UPDATE claims SET {sets} WHERE id = ?", [*fields.values(), claim_id])
+        self.conn.commit()
+
+    def delete_claim(self, claim_id: int) -> None:
+        self.conn.execute("DELETE FROM claims WHERE id = ?", (claim_id,))
+        self.conn.commit()
+
+    def set_claim_paper(self, claim_id: int, paper_id: int, stance: str, note: str = "") -> None:
+        self.conn.execute(
+            "INSERT INTO claim_papers (claim_id, paper_id, stance, note) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(claim_id, paper_id) DO UPDATE SET stance = excluded.stance, note = excluded.note",
+            (claim_id, paper_id, stance, note))
+        self.conn.commit()
+
+    def remove_claim_paper(self, claim_id: int, paper_id: int) -> None:
+        self.conn.execute("DELETE FROM claim_papers WHERE claim_id = ? AND paper_id = ?", (claim_id, paper_id))
+        self.conn.commit()
+
+    def highlights_for_papers(self, ids: list[int]) -> list[dict]:
+        if not ids:
+            return []
+        import json
+        marks = ",".join("?" for _ in ids)
+        out = []
+        for r in self.conn.execute(
+            f"SELECT h.*, p.title, p.bibkey, p.authors, p.year FROM highlights h JOIN papers p ON p.id = h.paper_id "
+            f"WHERE h.paper_id IN ({marks}) ORDER BY p.year, p.title, h.page, h.id", ids):
+            d = dict(r)
+            try:
+                d["rects"] = json.loads(d.get("rects") or "[]")
+            except ValueError:
+                d["rects"] = []
+            out.append(d)
+        return out
 
     def close(self) -> None:
         self.conn.close()
@@ -117,6 +253,7 @@ class Database:
         marks = ", ".join("?" for _ in fields)
         cur = self.conn.execute(f"INSERT INTO papers ({cols}) VALUES ({marks})", list(fields.values()))
         self.conn.commit()
+        self.ensure_bibkeys()
         return cur.lastrowid
 
     def paper_by_doi(self, doi: str) -> Optional[Paper]:
