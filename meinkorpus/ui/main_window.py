@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QProgressDialog, QSpinBox, QSplitter, QStatusBar, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QProgressDialog, QSpinBox, QSplitter, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from meinkorpus import APP_NAME, __version__
@@ -71,28 +71,64 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.year_to)
         self.count_label = QLabel("")
         self.count_label.setObjectName("muted")
-        center = QWidget()
-        cl = QVBoxLayout(center)
+        table_box = QWidget()
+        cl = QVBoxLayout(table_box)
         cl.setContentsMargins(6, 6, 6, 0)
         cl.addLayout(bar)
         cl.addWidget(self.table)
         cl.addWidget(self.count_label)
 
+        # reader with a small header row (close button) below the table
+        reader_box = QWidget()
+        rl = QVBoxLayout(reader_box)
+        rl.setContentsMargins(6, 0, 6, 0)
+        rl.setSpacing(0)
+        rh = QHBoxLayout()
+        self.reader_title = QLabel("")
+        self.reader_title.setObjectName("muted")
+        rh.addWidget(self.reader_title, 1)
+        self.b_table = QToolButton()
+        self.b_table.setText("▲ Table")
+        self.b_table.setToolTip("Show / hide the paper table above the PDF (Ctrl+Shift+T)")
+        self.b_table.setCheckable(True)
+        self.b_table.setChecked(True)
+        self.b_table.toggled.connect(self._toggle_table)
+        rh.addWidget(self.b_table)
+        close_r = QToolButton()
+        close_r.setText("✕ Close reader")
+        close_r.clicked.connect(self._close_reader)
+        rh.addWidget(close_r)
+        rl.addLayout(rh)
+        rl.addWidget(self.viewer, 1)
+        self.reader_box = reader_box
+
+        self.center = QSplitter(Qt.Vertical)
+        self.center.addWidget(table_box)
+        self.center.addWidget(reader_box)
+        self.center.setStretchFactor(0, 1)
+        self.center.setStretchFactor(1, 3)
+        self.center.setOpaqueResize(False)
+        self.center.setHandleWidth(7)
+        self.center.setCollapsible(0, True)
+        reader_box.hide()
+
         self.right = QTabWidget()
         self.right.addTab(self.details, "Details")
-        self.right.addTab(self.viewer, "Read PDF")
-        self.right.addTab(self.graph, "Graph")
-        self.right.addTab(self.collection, "Collection")
-        self.right.setTabEnabled(3, False)
+        self.right.addTab(self.viewer.notes_box, "Notes")
+        self.right.addTab(self.viewer.hl_box, "Highlights")
         self.right.addTab(self.ai, "AI")
+        self.right.addTab(self.graph, "Graph")
         self.right.addTab(self.cites, "Citations")
+        self.right.addTab(self.collection, "Collection")
+        self.right.setTabEnabled(self.right.indexOf(self.collection), False)
         self.right.currentChanged.connect(self._on_right_tab)
+        self.viewer.focus_notes = lambda: self.right.setCurrentWidget(self.viewer.notes_box)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.sidebar)
-        split.addWidget(center)
+        split.addWidget(self.center)
         split.addWidget(self.right)
-        split.setSizes([220, 640, 600])
+        split.setSizes([220, 760, 480])
         split.setStretchFactor(1, 2)
         split.setStretchFactor(2, 2)
         split.setOpaqueResize(False)      # drag shows a guide line and resizes on release: no lag from re-rendering the PDF while dragging
@@ -121,7 +157,7 @@ class MainWindow(QMainWindow):
         self.collection.open_paper.connect(self._jump_to)
         self.collection.data_changed.connect(lambda: self.table.reload())
         self.ai.insert_summary.connect(lambda t: (self.right.setCurrentWidget(self.details), self.details.tabs.setCurrentIndex(1), self.details.summary.insert_at_cursor(t)))
-        self.ai.insert_notes.connect(lambda t: (self.right.setCurrentWidget(self.details), self.details.tabs.setCurrentIndex(2), self.details.notes.insert_at_cursor(t)))
+        self.ai.insert_notes.connect(lambda t: (self.right.setCurrentWidget(self.viewer.notes_box), self.viewer.rich.edit.insert_markdown_at_end(t)))
         self.ai.insert_synthesis.connect(lambda t: (self.right.setCurrentWidget(self.collection), self.collection.tabs.setCurrentIndex(0), self.collection.notes.edit.insert_at_cursor(t)))
         self.ai.add_questions.connect(self._add_questions)
         self.ai.open_page.connect(self._open_page)
@@ -176,6 +212,8 @@ class MainWindow(QMainWindow):
         self.a_readmode.setCheckable(True)
         self.a_split_left = act("Move split left", lambda: self._nudge_split(-1), "Ctrl+Shift+Left")
         self.a_split_right = act("Move split right", lambda: self._nudge_split(+1), "Ctrl+Shift+Right")
+        self.a_toggle_table = act("Show / hide table above PDF", lambda: self._toggle_table(not self.b_table.isChecked()), "Ctrl+Shift+T")
+        self.a_close_reader = act("Close reader", self._close_reader, "Ctrl+W")
         self.a_layout_browse = act("Layout: browse", lambda: self._set_layout("browse"), "Ctrl+1")
         self.a_layout_read = act("Layout: reading", lambda: self._set_layout("read"), "Ctrl+2")
         self.a_layout_write = act("Layout: writing", lambda: self._set_layout("write"), "Ctrl+3")
@@ -236,7 +274,7 @@ class MainWindow(QMainWindow):
         v.addAction(self.a_find)
         v.addAction(self.a_readmode)
         v.addSeparator()
-        for a in (self.a_layout_browse, self.a_layout_read, self.a_layout_write, self.a_split_left, self.a_split_right):
+        for a in (self.a_layout_browse, self.a_layout_read, self.a_layout_write, self.a_split_left, self.a_split_right, self.a_toggle_table, self.a_close_reader):
             v.addAction(a)
         v.addSeparator()
         v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
@@ -425,12 +463,12 @@ class MainWindow(QMainWindow):
         self._apply_filter()
         if kind == "list":
             self.collection.load(value)
-            self.right.setTabEnabled(3, True)
+            self.right.setTabEnabled(self.right.indexOf(self.collection), True)
             self.right.setCurrentWidget(self.collection)
             self.ai.set_collection(value, self.db.list_info(value)["name"])
         else:
             self.collection.load(None)
-            self.right.setTabEnabled(3, False)
+            self.right.setTabEnabled(self.right.indexOf(self.collection), False)
             self.ai.set_collection(None)
             if self.right.currentWidget() is self.collection:
                 self.right.setCurrentWidget(self.details)
@@ -456,8 +494,7 @@ class MainWindow(QMainWindow):
             if p and p.file_path:
                 self.details.load(p)
                 self.viewer.load(p)
-                self.right.setCurrentWidget(self.viewer)
-                self.viewer.start_session()
+                self._show_reader()
                 self.viewer.go_to(page)
 
     def _open_collection(self, list_id: int):
@@ -507,30 +544,53 @@ class MainWindow(QMainWindow):
     def _set_layout(self, name: str):
         total = sum(self.split.sizes())
         if name == "browse":
-            self.split.setSizes([220, int(total * 0.45), total - 220 - int(total * 0.45)])
+            self.split.setSizes([220, int(total * 0.55), total - 220 - int(total * 0.55)])
+            self._toggle_table(True)
             self.right.setCurrentWidget(self.details)
         elif name == "read":
-            self.split.setSizes([0, 0, total])
-            self.right.setCurrentWidget(self.viewer)
+            self.split.setSizes([0, int(total * 0.55), total - int(total * 0.55)])
+            if self.viewer.paper:
+                self._show_reader()
+                self._toggle_table(False)
+            self.right.setCurrentWidget(self.viewer.notes_box)
         elif name == "write":
-            self.split.setSizes([200, int(total * 0.25), total - 200 - int(total * 0.25)])
-            self.right.setCurrentWidget(self.collection if self.collection.list_id is not None else self.details)
-        self._browse_sizes = None
+            self.split.setSizes([200, int(total * 0.35), total - 200 - int(total * 0.35)])
+            self.right.setCurrentWidget(self.collection if self.collection.list_id is not None else self.viewer.notes_box)
+
+    def _toggle_table(self, show: bool):
+        self.b_table.blockSignals(True)
+        self.b_table.setChecked(show)
+        self.b_table.setText("▲ Table" if show else "▼ Table")
+        self.b_table.blockSignals(False)
+        sizes = self.center.sizes()
+        total = sum(sizes) or 900
+        if show:
+            self.center.setSizes([max(int(total * 0.3), 160), total - max(int(total * 0.3), 160)])
+        else:
+            self.center.setSizes([0, total])
 
     def toggle_read_mode(self, on: bool | None = None):
         on = self.a_readmode.isChecked() if on is None else on
         self.a_readmode.setChecked(on)
+        total = sum(self.split.sizes())
         if on:
             self._pre_read_sizes = self.split.sizes()
+            self._pre_center = self.center.sizes()
             self.menuBar().setVisible(False)
-            self.split.setSizes([0, 0, sum(self._pre_read_sizes)])
-            self.right.setCurrentWidget(self.viewer)
+            if self.viewer.paper:
+                self._show_reader()
+            self._toggle_table(False)
+            self.split.setSizes([0, total // 2, total - total // 2])
             self.viewer.enter_read_mode(True)
-            self._browse_sizes = None
+            self.right.setCurrentWidget(self.viewer.notes_box)
         else:
             self.menuBar().setVisible(True)
             self.viewer.enter_read_mode(False)
-            self.split.setSizes(getattr(self, "_pre_read_sizes", None) or [220, 640, 600])
+            self.split.setSizes(getattr(self, "_pre_read_sizes", None) or [220, 760, 480])
+            pc = getattr(self, "_pre_center", None)
+            if pc and pc[0] > 0:
+                self.center.setSizes(pc)
+                self._toggle_table(True)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.a_readmode.isChecked():
@@ -541,30 +601,38 @@ class MainWindow(QMainWindow):
     def _on_right_tab(self, idx: int):
         self.details.flush()
         self.collection.flush()
-        if self.right.widget(idx) is self.viewer:
-            self.viewer.flush()
-            self.viewer.start_session()
-        else:
-            self.viewer.hide_reader()
-        sizes = self.split.sizes()
-        total = sum(sizes)
+        self.viewer.rich.flush()
         w = self.right.widget(idx)
         if w is self.cites:
             self.cites.reload()
-        if w is self.viewer or w is self.graph or w is self.collection or w is self.cites:
-            if self._browse_sizes is None:
-                self._browse_sizes = sizes
-            mid = max(260, int(total * 0.22))
-            self.split.setSizes([sizes[0], mid, total - sizes[0] - mid])
-            if w is self.graph:
-                self.graph.rebuild()
-            if w is self.collection and self.collection.list_id is not None:
-                self.collection.load(self.collection.list_id)
-        elif self._browse_sizes:
-            self.split.setSizes(self._browse_sizes)
-            self._browse_sizes = None
-        if w is self.details and self.details.paper:
+        elif w is self.graph:
+            self.graph.rebuild()
+        elif w is self.collection and self.collection.list_id is not None:
+            self.collection.load(self.collection.list_id)
+        elif w is self.details and self.details.paper:
             self.details.reload_links()
+
+    def _show_reader(self):
+        """Show the PDF pane below the table and start a reading session."""
+        if not self.reader_box.isVisible():
+            self.reader_box.show()
+            total = sum(self.center.sizes()) or self.center.height() or 900
+            self.center.setSizes([max(int(total * 0.3), 160), total - max(int(total * 0.3), 160)])
+            self._toggle_table(True)
+        p = self.viewer.paper
+        if p:
+            self.reader_title.setText(f"<b>{p.title[:90]}</b> · {p.first_author.split(',')[0] if p.first_author else ''} {p.year or ''}")
+        self.viewer.start_session()
+        if self.right.currentWidget() not in (self.viewer.notes_box, self.viewer.hl_box, self.ai):
+            self.right.setCurrentWidget(self.viewer.notes_box)
+
+    def _close_reader(self):
+        self.viewer.hide_reader()
+        self.reader_box.hide()
+        if self.a_readmode.isChecked():
+            self.toggle_read_mode(False)
+        self._toggle_table(True)
+        self.right.setCurrentWidget(self.details)
 
     def _open_reader(self, paper: Paper | None):
         if not paper:
@@ -573,8 +641,7 @@ class MainWindow(QMainWindow):
             if QMessageBox.question(self, "No PDF", "This record has no PDF yet. Attach one now?") == QMessageBox.Yes:
                 self._attach_pdf()
             return
-        self.right.setCurrentWidget(self.viewer)
-        self.viewer.start_session()
+        self._show_reader()
         if paper.status == "to_read":
             self.db.update_paper(paper.id, status="reading")
             self._after_save(paper.id)

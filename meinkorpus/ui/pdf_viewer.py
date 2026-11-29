@@ -116,18 +116,16 @@ class PdfViewer(QWidget):
         n_lay.addLayout(n_head)
         n_lay.addWidget(self.rich, 1)
 
-        self.side_tabs = QTabWidget()
-        self.side_tabs.addTab(notes_box, "Notes")
-        self.side_tabs.addTab(hl_box, "Highlights")
-        side = self.side_tabs
+        # Notes and Highlights are shown by the main window in the right-hand pane
+        self.notes_box = notes_box
+        self.hl_box = hl_box
+        self.focus_notes = lambda: None      # set by the main window
 
         self.split = QSplitter(Qt.Horizontal)
         self.split.addWidget(self.outline)
         self.split.addWidget(self.view)
-        self.split.addWidget(side)
-        self.split.setSizes([180, 700, 420])
+        self.split.setSizes([180, 900])
         self.split.setStretchFactor(1, 3)
-        self.split.setStretchFactor(2, 2)
         self.split.setOpaqueResize(False)
         self.split.setHandleWidth(7)
 
@@ -315,14 +313,13 @@ class PdfViewer(QWidget):
         self.rich.set_external(text)
 
     def enter_read_mode(self, on: bool) -> None:
-        """Read mode: outline hidden, PDF and notes share the space half/half."""
-        total = sum(self.split.sizes()) or 1400
+        """Read mode: outline hidden."""
+        total = sum(self.split.sizes()) or 1000
         if on:
             self._pre_sizes = self.split.sizes()
-            self.split.setSizes([0, total // 2, total - total // 2])
-            self.side_tabs.setCurrentIndex(0)
+            self.split.setSizes([0, total])
         else:
-            self.split.setSizes(getattr(self, "_pre_sizes", None) or [180, total * 2 // 3, total // 3])
+            self.split.setSizes(getattr(self, "_pre_sizes", None) or [180, total - 180])
 
     def flush(self) -> None:
         self.rich.flush()
@@ -493,11 +490,11 @@ class PdfViewer(QWidget):
     def _insert_selection(self) -> None:
         t = self.view.selected_text().strip()
         if t:
-            self.side_tabs.setCurrentIndex(0)
+            self.focus_notes()
             self.rich.edit.insert_quote_block(" ".join(t.split()), self._cite_tag(self.view._sel_page))
 
     def _insert_quote(self, h: dict) -> None:
-        self.side_tabs.setCurrentIndex(0)
+        self.focus_notes()
         self.rich.edit.insert_quote_block(" ".join(h["text"].split()), self._cite_tag(h["page"]))
 
     def _copy_all(self) -> None:

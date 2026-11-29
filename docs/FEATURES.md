@@ -47,6 +47,9 @@ you own. The optional AI features run a local model on your own GPU through Olla
   `library/notes_images`), `@`-citations, Markdown shortcuts (`# `, `- `, `1. `, `[] `, `> ` + space), and
   **dated entries** (Ctrl+T inserts a heading with date and time). "Insert selection as quote" drops the selected PDF
   passage in as a block quote with `[@key, p. N]`. Same text in the reader and in Details; AI drafts insert here too.
+- **Layout** — the PDF opens *below the paper table* in the middle column (▲ Table hides the table, Ctrl+W closes the
+  reader); the right-hand pane holds Details · Notes · Highlights · AI · Graph · Citations · Collection, so the reader
+  stays open while you use the AI or the graph.
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
