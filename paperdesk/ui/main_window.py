@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from paperdesk import APP_NAME, __version__
-from paperdesk.core import cite, citations, exporters, importers, library, notes, paths, pdfannots
+from paperdesk.core import cite, citations, exporters, importers, library, notes, paths, pdfannots, references
 from paperdesk.core.db import STATUS_LABELS, Database, Paper
 from paperdesk.ui.collection_pane import CollectionPane
 from paperdesk.ui.detail_pane import DetailPane
@@ -21,6 +21,7 @@ from paperdesk.ui.pdf_viewer import PdfViewer
 from paperdesk.ui.review_dialog import ReviewDialog
 from paperdesk.ui.ai_panel import AIPanel, AISettingsDialog
 from paperdesk.ui.dupes_dialog import DupesDialog
+from paperdesk.ui.citations_pane import CitationsPane
 from paperdesk.ui.sidebar import Sidebar
 
 
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
         self.graph = GraphView(db)
         self.collection = CollectionPane(db)
         self.ai = AIPanel(db)
+        self.cites = CitationsPane(db)
 
         self.search = QLineEdit()
         self.search.setObjectName("search")
@@ -83,6 +85,7 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.collection, "Collection")
         self.right.setTabEnabled(3, False)
         self.right.addTab(self.ai, "AI")
+        self.right.addTab(self.cites, "Citations")
         self.right.currentChanged.connect(self._on_right_tab)
 
         split = QSplitter(Qt.Horizontal)
@@ -104,6 +107,7 @@ class MainWindow(QMainWindow):
         self.sidebar.data_changed.connect(self._refresh_all)
         self.sidebar.papers_dropped.connect(self._on_drop_to_sidebar)
         self.table.current_paper_changed.connect(self._on_paper)
+        self.table.selectionModel().selectionChanged.connect(lambda *_: self.ai.set_selection([p.id for p in self.table.selected_papers()]))
         self.table.open_requested.connect(self._open_reader)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
@@ -118,6 +122,10 @@ class MainWindow(QMainWindow):
         self.ai.insert_synthesis.connect(lambda t: (self.right.setCurrentWidget(self.collection), self.collection.tabs.setCurrentIndex(0), self.collection.notes.edit.insert_at_cursor(t)))
         self.ai.add_questions.connect(self._add_questions)
         self.ai.open_page.connect(self._open_page)
+        self.cites.open_paper.connect(self._jump_to)
+        self.cites.data_changed.connect(lambda: (self.table.reload(), self.sidebar.refresh()))
+        self.cites.extract_requested.connect(self._extract_references)
+        self.graph.work_activated.connect(lambda key: (references.promote(self.db, key), self._refresh_all(), self.graph.rebuild()))
         self.viewer.notes_changed.connect(self.details.set_notes_external)
         self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
         self.graph.paper_selected.connect(lambda pid: self.table.select_paper(pid))
@@ -154,6 +162,7 @@ class MainWindow(QMainWindow):
         self.a_delete = act("Remove", self._delete_selected, "Delete")
         self.a_detect = act("Detect citations between papers", self._detect_citations)
         self.a_dupes = act("Find duplicates…", self._find_dupes)
+        self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
         self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
         self.a_exp_bibl = act("Formatted bibliography (HTML / text)…", self._export_bibliography)
@@ -208,6 +217,7 @@ class MainWindow(QMainWindow):
             p.addAction(QAction(f"Mark as {label}", self, triggered=lambda _, k=key: self._set_status(k)))
         p.addSeparator()
         p.addAction(self.a_detect)
+        p.addAction(self.a_refs)
         p.addAction(self.a_dupes)
         p.addSeparator()
         p.addAction(self.a_annot_in)
@@ -266,6 +276,11 @@ class MainWindow(QMainWindow):
                 if kind == "list":
                     self.db.add_to_list(value, r.paper_id)
         dlg.setValue(len(files))
+        if added:
+            try:
+                references.rematch(self.db)
+            except Exception:
+                pass
         self._refresh_all(keep_id=last_id)
         self._status(f"Imported {added}, skipped {skipped} duplicate(s), {failed} failed.")
 
@@ -455,6 +470,7 @@ class MainWindow(QMainWindow):
         self.details.load(paper)
         self.viewer.load(paper)
         self.ai.set_paper(paper)
+        self.cites.set_paper(paper)
         self.graph.set_focus(paper.id if paper else None)
 
     def _jump_to(self, pid: int):
@@ -475,7 +491,9 @@ class MainWindow(QMainWindow):
         sizes = self.split.sizes()
         total = sum(sizes)
         w = self.right.widget(idx)
-        if w is self.viewer or w is self.graph or w is self.collection:
+        if w is self.cites:
+            self.cites.reload()
+        if w is self.viewer or w is self.graph or w is self.collection or w is self.cites:
             if self._browse_sizes is None:
                 self._browse_sizes = sizes
             mid = max(260, int(total * 0.22))
@@ -582,6 +600,25 @@ class MainWindow(QMainWindow):
         n = library.ensure_texts(self.db, prog)
         dlg.setValue(len(todo))
         self._status(f"Text extracted for {n} paper(s).")
+
+    def _extract_references(self):
+        self.details.flush()
+        dlg = self._progress("Extracting reference lists…", max(1, self.db.counts()["all"]))
+
+        def prog(i, n, title):
+            dlg.setMaximum(n)
+            dlg.setLabelText(title[:70])
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+        n = references.extract_all(self.db, prog, only_missing=False)
+        dlg.close()
+        m = references.rematch(self.db)
+        self.cites.reload()
+        self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
+        st = references.stats(self.db)
+        self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
+        self.right.setCurrentWidget(self.cites)
 
     def _find_dupes(self):
         self.details.flush()

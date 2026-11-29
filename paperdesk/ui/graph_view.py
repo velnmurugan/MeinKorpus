@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
+from paperdesk.core import references
 from paperdesk.core.db import RELATIONS, Database
 
 STATUS_COLORS = {"to_read": "#b0bec5", "reading": "#ffb74d", "read": "#81c784"}
@@ -18,11 +19,15 @@ REL_COLORS = {"cites": "#546e7a", "related": "#7e57c2", "extends": "#26a69a", "c
 
 
 class _Node(QGraphicsEllipseItem):
-    def __init__(self, pid: int, title: str, r: float, color: str, view: "GraphView"):
+    def __init__(self, pid, title: str, r: float, color: str, view: "GraphView", external: bool = False):
         super().__init__(-r, -r, 2 * r, 2 * r)
-        self.pid, self.r, self.view = pid, r, view
-        self.setBrush(QBrush(QColor(color)))
-        self.setPen(QPen(QColor("#37474f"), 1.2))
+        self.pid, self.r, self.view, self.external = pid, r, view, external
+        if external:
+            self.setBrush(QBrush(QColor("#ffffff")))
+            self.setPen(QPen(QColor("#90a4ae"), 1.2, Qt.DashLine))
+        else:
+            self.setBrush(QBrush(QColor(color)))
+            self.setPen(QPen(QColor("#37474f"), 1.2))
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
         self.setZValue(2)
         self.setToolTip(title)
@@ -40,10 +45,14 @@ class _Node(QGraphicsEllipseItem):
         return super().itemChange(change, value)
 
     def mouseDoubleClickEvent(self, e):
-        self.view.paper_activated.emit(self.pid)
+        if self.external:
+            self.view.work_activated.emit(self.pid)
+        else:
+            self.view.paper_activated.emit(self.pid)
 
     def mousePressEvent(self, e):
-        self.view.paper_selected.emit(self.pid)
+        if not self.external:
+            self.view.paper_selected.emit(self.pid)
         super().mousePressEvent(e)
 
 
@@ -82,6 +91,7 @@ class _Edge(QGraphicsPathItem):
 class GraphView(QWidget):
     paper_selected = Signal(int)
     paper_activated = Signal(int)
+    work_activated = Signal(str)      # external cited work (work_key) double-clicked
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
@@ -98,6 +108,13 @@ class GraphView(QWidget):
         self.scope = QComboBox()
         self.scope.addItems(["Whole library", "Neighbourhood of selected paper"])
         self.scope.currentIndexChanged.connect(self.rebuild)
+        self.ext = QComboBox()
+        self.ext.addItem("No external works", 0)
+        self.ext.addItem("External works cited ≥ 2×", 2)
+        self.ext.addItem("External works cited ≥ 3×", 3)
+        self.ext.addItem("All external works", 1)
+        self.ext.setToolTip("Works cited in reference lists that are NOT in your library (hollow nodes). Run Paper → Extract references first.")
+        self.ext.currentIndexChanged.connect(self.rebuild)
         self.only_linked = QCheckBox("Hide unlinked papers")
         self.only_linked.setChecked(True)
         self.only_linked.toggled.connect(self.rebuild)
@@ -112,12 +129,14 @@ class GraphView(QWidget):
         fit.clicked.connect(self.fit)
         bar.addWidget(self.scope)
         bar.addWidget(self.rel)
+        bar.addWidget(self.ext)
         bar.addWidget(self.only_linked)
         bar.addStretch()
         bar.addWidget(relayout)
         bar.addWidget(fit)
-        legend = QLabel("Node size = cited by papers in library · colour = status (grey to read, orange reading, green read) · "
-                        "dashed = detected automatically · drag nodes, double-click opens paper")
+        legend = QLabel("Filled node = paper in library (size = cited by library papers, colour = status: grey to read, orange reading, green read). "
+                        "Hollow node = cited work you don't have (size = how many of your papers cite it; double-click → add as reference). "
+                        "Dashed arrow = detected automatically. Drag nodes, wheel zooms, double-click opens.")
         legend.setObjectName("muted")
         legend.setWordWrap(True)
         lay = QVBoxLayout(self)
@@ -152,12 +171,19 @@ class GraphView(QWidget):
             linked = {l["from_id"] for l in links} | {l["to_id"] for l in links}
             papers = {k: v for k, v in papers.items() if k in linked}
         if not papers:
-            t = self.scene.addText("No links yet. Use Paper → Detect citations, or add relations in the Related tab.")
+            t = self.scene.addText("No links yet. Use Paper → Extract references (also detects citations), or add relations in the Related tab.")
             t.setDefaultTextColor(QColor("#888"))
             return
         cited = self.db.cited_by_counts()
-        nodes: dict[int, _Node] = {}
-        n = len(papers)
+        ext_min = self.ext.currentData() or 0
+        ext_works = []
+        if ext_min and (not rel or rel == "cites"):
+            ext_works = references.cited_works(self.db, min_count=ext_min, only_missing=True)
+            if self.scope.currentIndex() == 1 and self.focus_id in papers:
+                ext_works = [w for w in ext_works if self.focus_id in w["citing"]]
+            ext_works = [w for w in ext_works if any(c in papers for c in w["citing"])][:120]
+        nodes: dict = {}
+        n = len(papers) + len(ext_works)
         R = 60 + 18 * n
         for i, (pid, p) in enumerate(papers.items()):
             r = 9 + 3 * min(cited.get(pid, 0), 6)
@@ -168,10 +194,21 @@ class GraphView(QWidget):
                 node.setPen(QPen(QColor("#2f6fdb"), 3))
             self.scene.addItem(node)
             nodes[pid] = node
-        for l in links:
+        for j, w in enumerate(ext_works):
+            r = 6 + 3 * min(w["n"], 6)
+            label = f"{(w['authors'].split(';')[0].split(',')[0] if w['authors'] else '?')} ({w['year'] or 'n.d.'}) {w['title'][:30]}"
+            node = _Node(w["work_key"], f"{w['title']}\n{w['authors']} ({w['year'] or 'n.d.'})\ncited by {w['n']} of your papers", r, "#fff", self, external=True)
+            node.label.setText(label)
+            node.label.setBrush(QColor("#607d8b"))
+            ang = 2 * math.pi * (len(papers) + j) / n
+            node.setPos(R * math.cos(ang), R * math.sin(ang))
+            self.scene.addItem(node)
+            nodes[w["work_key"]] = node
+        ext_links = [{"from_id": c, "to_id": w["work_key"], "relation": "cites", "auto": 1} for w in ext_works for c in w["citing"] if c in nodes]
+        for l in links + ext_links:
             if l["from_id"] in nodes and l["to_id"] in nodes:
                 self.scene.addItem(_Edge(nodes[l["from_id"]], nodes[l["to_id"]], l["relation"], bool(l["auto"])))
-        self._force_layout(nodes, links)
+        self._force_layout(nodes, links + ext_links)
         self.fit()
 
     def _force_layout(self, nodes: dict[int, _Node], links: list[dict], iters: int = 250):

@@ -19,9 +19,14 @@ from paperdesk.core.db import FACETS, Database, Paper
 
 SYSTEM = (
     "You are a careful research assistant for a doctoral researcher. You only use the provided passages. "
-    "Never invent facts, numbers, authors or citations. If the passages do not answer the question, say so. "
+    "Never invent facts, numbers, authors or citations. If the passages do not answer the question, say so plainly. "
     "Write concise academic English. Every sentence that states something from a paper MUST end with a page "
-    "citation in the exact form given in the instructions."
+    "citation in the exact form given in the instructions, and the page must be the one in the header of the passage "
+    "the sentence comes from. Report every statistic in the cited sentence with its exact value (e.g. percentages, "
+    "test statistics, effect sizes, kappa, sample sizes). "
+    "Check the question's premise: if a question presupposes something the passages do not support or that the paper "
+    "explicitly limits (e.g. asks about causation when the study is observational/correlational, or asks for an outcome "
+    "the paper did not measure), say so first and keep the paper's own wording (\"was associated with\", \"was followed by\")."
 )
 
 
@@ -68,7 +73,9 @@ def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper:
         f"Paper: {paper.title} ({paper.authors}, {paper.year or 'n.d.'}).\n"
         f"Read the paper text below and write a structured summary with exactly these five sections:\n{facets}\n\n"
         "Rules: 2–5 bullet points per section; each bullet ends with its page citation in the form [p. N]; "
-        "quote numbers exactly as in the text; for 'Relevant to me / quote' pick 2–3 sentences worth quoting verbatim in quotation marks. "
+        "quote numbers exactly as in the text and include the effect sizes and agreement statistics the paper reports; "
+        "for 'Relevant to me / quote' copy 2–3 sentences VERBATIM from the text in quotation marks — do not assemble or paraphrase, "
+        "and cite the page the sentence is on. "
         + ("NOTE: only the first pages fit; say so in one line at the end.\n" if truncated else "")
         + f"\n{body}"
     )
@@ -90,10 +97,13 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
     if not chunks:
         return Result("No text could be indexed for the selected paper(s) — reference-only records or scanned PDFs without a text layer.", task="ask")
     cite = "[@bibkey, p. N] exactly as given in the passage header" if multi else "[p. N]"
+    none = "The selected papers do not address this." if multi else "The paper does not address this."
     prompt = (
         f"Question: {question}\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
-        "If different papers disagree, say so explicitly. If the passages do not contain the answer, reply: "
-        "'The selected papers do not address this.'\n\n" + _passages(chunks, db, multi)
+        + ("If different papers disagree, say so explicitly. " if multi else "")
+        + f"If the passages do not contain the answer, reply exactly: '{none}' and, if useful, say what the paper does report instead. "
+        "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain).\n\n"
+        + _passages(chunks, db, multi)
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)

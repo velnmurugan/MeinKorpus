@@ -41,6 +41,40 @@ def split_sentences(text: str) -> list[str]:
     return parts
 
 
+_NUM = re.compile(r"\d+(?:[.,]\d+)?%?")
+_QUOTE = re.compile(r"[\"“]([^\"”]{30,})[\"”]")
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def repair_citations(text: str, evidence: list[Chunk], bibkeys: dict[int, str]) -> str:
+    """If a sentence's numbers all occur in a different evidence passage than the one cited, fix the page.
+    Also flag quotations that are not verbatim in any passage by appending [not verbatim]."""
+    def fix_sentence(sent: str) -> str:
+        cites = list(CITE.finditer(sent))
+        nums = [n for n in _NUM.findall(CITE.sub("", sent)) if len(n.strip("%")) >= 2 or "." in n]
+        if cites and nums:
+            m = cites[-1]
+            key, page = m.group(1), int(m.group(2))
+            cands = [c for c in evidence if (key is None or bibkeys.get(c.paper_id) == key)]
+            cited = [c for c in cands if c.page + 1 == page]
+            def has_all(c):
+                return all(n in c.text.replace(",", ".") or n in c.text for n in nums)
+            if not any(has_all(c) for c in cited):
+                better = next((c for c in cands if has_all(c)), None)
+                if better is not None and better.page + 1 != page:
+                    sent = sent[:m.start()] + (f"[@{key}, p. {better.page + 1}]" if key else f"[p. {better.page + 1}]") + sent[m.end():]
+        for q in _QUOTE.finditer(sent):
+            nq = _norm(q.group(1))
+            if not any(nq in _norm(c.text) for c in evidence):
+                sent = sent.replace(q.group(0), q.group(0) + " [not verbatim]", 1)
+        return sent
+    return "\n".join(" ".join(fix_sentence(x) for x in split_sentences(line)) if line.strip() and not line.startswith("#") else line
+                     for line in text.splitlines())
+
+
 def check(text: str, evidence: list[Chunk], bibkeys: dict[int, str], threshold: float = 0.18) -> list[Sentence]:
     """bibkeys: paper_id -> bibkey. Returns sentences with support flags."""
     by_key: dict[tuple[str | None, int], list[Chunk]] = {}
@@ -66,7 +100,8 @@ def check(text: str, evidence: list[Chunk], bibkeys: dict[int, str], threshold: 
                 score = len(sw & cw) / len(sw)
                 if score > best:
                     best, best_chunk = score, c
-        out.append(Sentence(s, cites, best >= threshold, best, best_chunk))
+        supported = best >= threshold and "[not verbatim]" not in s
+        out.append(Sentence(s, cites, supported, best, best_chunk))
     return out
 
 

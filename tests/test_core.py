@@ -260,6 +260,40 @@ def test_v07_features(tmp_path: Path):
     db.close()
 
 
+def test_references_and_hybrid_search(tmp_path: Path):
+    from paperdesk.ai import index
+    from paperdesk.ai.config import AIConfig
+    from paperdesk.ai.fake import FakeClient
+    from paperdesk.core import references
+    db = Database(tmp_path / "r.sqlite3")
+    a = library.add_reference(db, title="Citing Paper About Tutors", authors="Roe, Max", year=2025)
+    db.update_paper(a, file_path="x.pdf")
+    b = library.add_reference(db, title="Help Helps, But Only So Much: Research on Help Seeking with Intelligent Tutoring Systems",
+                              authors="Aleven, Vincent", year=2016)
+    body = "Intro text. Of 295 enrolled students, 203 consented. More text about tutoring and hints.\n"
+    refs = ("References\n[1] Vincent Aleven, Ido Roll, and Kenneth R. Koedinger. 2016. Help Helps, But Only So Much: Research on Help "
+            "Seeking with Intelligent Tutoring Systems. International Journal of Artificial Intelligence in Education 26, 1 (2016), 205–223. "
+            "doi:10.1007/s40593-015-0089-1\n[2] David Wood, Jerome S. Bruner, and Gail Ross. 1976. The Role of Tutoring in Problem Solving. "
+            "Journal of Child Psychology and Psychiatry 17, 2 (1976), 89–100.\n")
+    db.store_text(a, [body, refs])
+    assert references.extract_for_paper(db, a) == 2
+    rs = references.refs_of(db, a)
+    assert rs[0]["matched_id"] == b and rs[0]["doi"] == "10.1007/s40593-015-0089-1"
+    assert rs[1]["authors"].startswith("Wood, David") and rs[1]["title"] == "The Role of Tutoring in Problem Solving"
+    assert rs[1]["venue"].startswith("Journal of Child Psychology")
+    works = references.cited_works(db, only_missing=True)
+    assert len(works) == 1 and works[0]["n"] == 1
+    pid = references.promote(db, works[0]["work_key"])
+    assert db.get_paper(pid).title == "The Role of Tutoring in Problem Solving" and not db.get_paper(pid).file_path
+    assert any(l["to_id"] == pid for l in db.all_links())
+    # hybrid search finds an exact number the embedding would miss
+    c, cfg = FakeClient(), AIConfig()
+    index.ensure_indexed(db, c, [a], cfg.embed_model)
+    hits = index.search(db, c, "how many students were enrolled", cfg.embed_model, [a], top_k=2)
+    assert any("295" in h.text for h in hits)
+    db.close()
+
+
 def test_no_network_imports():
     """The app must never import networking modules."""
     import ast

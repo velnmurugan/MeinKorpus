@@ -204,8 +204,23 @@ class AIPanel(QWidget):
         lay.addWidget(self.header)
         row = QHBoxLayout()
         self.scope = QComboBox()
-        self.scope.addItems(["This paper", "This collection"])
+        self.scope.setToolTip("Which papers the question is asked over")
+        self.scope.addItem("This paper", "paper")
+        self.scope.addItem("Selected in table", "selected")
+        self.scope.addItem("Current collection", "collection")
+        self.scope.addItem("Papers with tags…", "tags")
+        self.scope.addItem("Whole library", "library")
+        self.scope.currentIndexChanged.connect(self._scope_changed)
+        self.tag_btn = QToolButton()
+        self.tag_btn.setText("tags ▾")
+        self.tag_btn.setPopupMode(QToolButton.InstantPopup)
+        self.tag_btn.setMenu(QMenu(self))
+        self.tag_btn.menu().aboutToShow.connect(self._fill_tag_menu)
+        self.tag_btn.hide()
+        self._tags: set[str] = set()
+        self._selected_ids: list[int] = []
         row.addWidget(self.scope)
+        row.addWidget(self.tag_btn)
         self.b_summary = QPushButton("Structured summary")
         self.b_summary.setToolTip("Five facets (finding / method / concept / critique / relevant) with page citations — a draft")
         self.b_summary.clicked.connect(self._do_summary)
@@ -267,28 +282,76 @@ class AIPanel(QWidget):
 
     def set_collection(self, list_id: int | None, name: str = ""):
         self.collection_id, self.collection_name = list_id, name
-        self.scope.setCurrentIndex(1 if list_id is not None else 0)
+        if list_id is not None:
+            self.scope.setCurrentIndex(self.scope.findData("collection"))
+        elif self.scope.currentData() == "collection":
+            self.scope.setCurrentIndex(0)
         self.refresh_header()
+
+    def set_selection(self, ids: list[int]):
+        self._selected_ids = ids
+        if self.scope.currentData() == "selected":
+            self.refresh_header()
+
+    def _scope_changed(self, *_):
+        self.tag_btn.setVisible(self.scope.currentData() == "tags")
+        self.refresh_header()
+
+    def _fill_tag_menu(self):
+        m = self.tag_btn.menu()
+        m.clear()
+        for t in self.db.all_tags():
+            a = QAction(f"{t['name']} ({t['n']})", m, checkable=True, checked=t["name"] in self._tags)
+            a.toggled.connect(lambda on, n=t["name"]: (self._tags.add(n) if on else self._tags.discard(n), self.refresh_header()))
+            m.addAction(a)
+        if not self.db.all_tags():
+            a = m.addAction("(no tags yet)")
+            a.setEnabled(False)
 
     def refresh_header(self):
         cfg = AIConfig.load(self.db)
         if not cfg.enabled:
             self.header.setText("AI is off. Click ⚙ to enable (local Ollama only, nothing leaves this computer).")
         else:
-            p = f"paper: {self.paper.title[:60]}" if self.paper else "no paper selected"
-            c = f"collection: {self.collection_name}" if self.collection_id is not None else "no collection selected"
-            self.header.setText(f"{cfg.gen_model} · {cfg.num_ctx} ctx · {p} · {c}")
-        for b in (self.b_summary, self.b_questions, self.b_ask, self.b_claim, self.b_index):
+            ids = self._scope_ids()
+            kind = self.scope.currentData()
+            if kind == "paper":
+                desc = f"paper: {self.paper.title[:70]}" if self.paper else "no paper selected"
+            elif kind == "selected":
+                desc = f"{len(ids)} selected paper(s) in the table"
+            elif kind == "collection":
+                desc = f"collection '{self.collection_name}': {len(ids)} papers with PDF" if self.collection_id is not None else "no collection selected (click one in the sidebar)"
+            elif kind == "tags":
+                desc = (f"tags {', '.join(sorted(self._tags))}: {len(ids)} papers" if self._tags else "choose tags ▾")
+            else:
+                desc = f"whole library: {len(ids)} papers with PDF"
+            self.header.setText(f"{cfg.gen_model} · {cfg.num_ctx} ctx · scope → {desc}")
+            self.b_summary.setEnabled(kind == "paper" and self.paper is not None)
+            self.b_questions.setEnabled(kind == "paper" and self.paper is not None)
+        for b in (self.b_ask, self.b_claim, self.b_index):
             b.setEnabled(cfg.enabled)
+        if not cfg.enabled:
+            self.b_summary.setEnabled(False)
+            self.b_questions.setEnabled(False)
 
     def open_settings(self):
         if AISettingsDialog(self.db, self).exec() == QDialog.Accepted:
             self.refresh_header()
 
     def _scope_ids(self) -> list[int]:
-        if self.scope.currentIndex() == 1 and self.collection_id is not None:
-            return [p.id for p in self.db.list_papers(list_id=self.collection_id) if p.file_path]
-        return [self.paper.id] if self.paper else []
+        kind = self.scope.currentData()
+        if kind == "selected":
+            return [i for i in self._selected_ids if (p := self.db.get_paper(i)) and p.file_path]
+        if kind == "collection":
+            return [p.id for p in self.db.list_papers(list_id=self.collection_id) if p.file_path] if self.collection_id is not None else []
+        if kind == "tags":
+            ids: set[int] = set()
+            for t in self._tags:
+                ids |= {p.id for p in self.db.list_papers(tag=t) if p.file_path}
+            return sorted(ids)
+        if kind == "library":
+            return [p.id for p in self.db.list_papers(has_pdf=True)]
+        return [self.paper.id] if self.paper and self.paper.file_path else []
 
     def _ready(self) -> AIConfig | None:
         cfg = AIConfig.load(self.db)
@@ -335,8 +398,9 @@ class AIPanel(QWidget):
         self.out.moveCursor(QTextCursor.End)
 
     def _on_done(self, res: tasks.Result):
-        self.result = res
         keys = {p.id: p.bibkey for p in self.db.list_papers()}
+        res.text = verify.repair_citations(res.text, res.evidence, keys)
+        self.result = res
         sents = verify.check(res.text, res.evidence, keys)
         ok, total = verify.summary(sents)
         html = verify.to_html(sents)
@@ -427,7 +491,7 @@ class AIPanel(QWidget):
             m.addAction(QAction("Into Summary (as draft)", self, triggered=lambda: self.insert_summary.emit(self._draft(text))))
             m.addAction(QAction("Into Notes", self, triggered=lambda: self.insert_notes.emit(self._draft(text))))
         if self.collection_id is not None:
-            m.addAction(QAction("Into collection synthesis", self, triggered=lambda: self.insert_synthesis.emit(self._draft(text))))
+            m.addAction(QAction(f"Into synthesis of '{self.collection_name}'", self, triggered=lambda: self.insert_synthesis.emit(self._draft(text))))
         m.addAction(QAction("Copy", self, triggered=lambda: QApplication.clipboard().setText(text)))
         m.exec(self.b_insert.mapToGlobal(self.b_insert.rect().bottomLeft()))
 

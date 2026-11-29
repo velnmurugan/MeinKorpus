@@ -8,7 +8,7 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
-## Features (v0.7)
+## Features (v0.8)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -41,6 +41,18 @@ you own. The optional AI features run a local model on your own GPU through Olla
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Reference extraction** (*Paper → Extract references*) — parses every PDF's reference list offline (ACM, APA,
+  IEEE styles; DOIs, authors, year, title, venue). *Citations* tab: all cited works across your library ranked by
+  how many of your papers cite them, ✓ = you have it, filter "only missing" → the citation-chasing list; right-click
+  → add as reference record. The *Graph* can show these external works as hollow nodes ("External works cited ≥ 2×").
+  References are re-matched automatically when you import new PDFs.
+- **AI scope picker** — ask over *this paper*, the *papers selected in the table*, the *current collection*, *papers
+  with chosen tags*, or the *whole library*. The header shows how many papers are in scope.
+- **AI retrieval v2** — hybrid search (embeddings + BM25 over the chunk text, reciprocal-rank fusion) so exact
+  numbers and rare terms are found; abstract and limitations passages are always included for single-paper
+  questions; the prompt checks the question's premise (no causal language for observational studies); page
+  citations are repaired against the passage that contains the numbers; quotations are checked verbatim and
+  marked "[not verbatim]" otherwise.
 - **Formatted citations (CSL, offline)** — Info tab: choose a style (APA 7, APA 6, DIN 1505-2, IEEE, Chicago
   author-date, Harvard, DGPs), *Copy citation* → `(Doe & Roe, 2024)`, *Copy reference* → formatted entry with
   italics; paste into Word. *Export → Formatted bibliography* (HTML opens in Word) and *Copy formatted
@@ -236,6 +248,8 @@ paperdesk/
   core/dupes.py     duplicate detection + merge
   core/pdfannots.py PDF annotation import/export
   ui/dupes_dialog.py duplicate finder dialog
+  core/references.py reference-list parsing, cited works, promote to record
+  ui/citations_pane.py cited works / reference list view
   ui/widgets.py     tag editor, star rating, tag chips
 tests/test_core.py
 paperdesk.spec      PyInstaller build spec

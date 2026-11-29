@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS ai_chunks (
     vec       BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ai_chunks_paper ON ai_chunks(paper_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS ai_chunks_fts USING fts5(text, content='ai_chunks', content_rowid='id', tokenize='unicode61');
+CREATE TRIGGER IF NOT EXISTS ai_chunks_ai AFTER INSERT ON ai_chunks BEGIN
+    INSERT INTO ai_chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS ai_chunks_ad AFTER DELETE ON ai_chunks BEGIN
+    INSERT INTO ai_chunks_fts(ai_chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
 """
 
 
@@ -125,32 +132,71 @@ def drop_index(db: Database, paper_id: int | None = None) -> None:
 
 
 # -------------------------------------------------------------------- search
+_STOP = set("the a an of and or to in on for with by at from as is are was were be been this that these those it its "
+            "what which who how why when where does did do can could would should paper papers study authors author".split())
+
+
+def _fts_terms(query: str) -> str:
+    words = [w for w in re.findall(r"[\w%µκχ.\-]+", query.lower()) if len(w) > 1 and w not in _STOP]
+    words = [w.strip(".") for w in words if w.strip(".")]
+    return " OR ".join(f'"{w}"' for w in words[:12])
+
+
 def search(db: Database, client: OllamaClient, query: str, model: str, paper_ids: list[int], top_k: int = 6,
-           per_paper_cap: int | None = None) -> list[Chunk]:
+           per_paper_cap: int | None = None, anchors: bool = True) -> list[Chunk]:
+    """Hybrid retrieval: dense (embeddings) + lexical (FTS5/BM25, catches exact numbers and rare terms),
+    fused by reciprocal rank. For single-paper questions the abstract chunk and any limitations chunk are
+    added as anchors so hedging/limitations are always visible to the model."""
     _ensure(db)
     if not paper_ids:
         return []
     marks = ",".join("?" for _ in paper_ids)
     rows = db.conn.execute(
-        f"SELECT id, paper_id, page, text, dim, vec FROM ai_chunks WHERE model = ? AND paper_id IN ({marks})",
+        f"SELECT id, paper_id, page, idx, text, dim, vec FROM ai_chunks WHERE model = ? AND paper_id IN ({marks})",
         [model, *paper_ids]).fetchall()
     if not rows:
         return []
+    by_id = {r["id"]: r for r in rows}
+    # dense ranking
     q = np.asarray(client.embed(model, [query])[0], dtype=np.float32)
     q /= (np.linalg.norm(q) + 1e-9)
     mat = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in rows])
-    scores = mat @ q
-    order = np.argsort(-scores)
+    dense = [rows[int(i)]["id"] for i in np.argsort(-(mat @ q))[:top_k * 4]]
+    # lexical ranking
+    lex: list[int] = []
+    terms = _fts_terms(query)
+    if terms:
+        try:
+            lex = [r["rowid"] for r in db.conn.execute(
+                f"SELECT f.rowid FROM ai_chunks_fts f JOIN ai_chunks c ON c.id = f.rowid "
+                f"WHERE ai_chunks_fts MATCH ? AND c.model = ? AND c.paper_id IN ({marks}) ORDER BY bm25(ai_chunks_fts) LIMIT ?",
+                [terms, model, *paper_ids, top_k * 4])]
+        except sqlite3.OperationalError:
+            lex = []
+    fused: dict[int, float] = {}
+    for rank, cid in enumerate(dense):
+        fused[cid] = fused.get(cid, 0.0) + 1.0 / (60 + rank)
+    for rank, cid in enumerate(lex):
+        fused[cid] = fused.get(cid, 0.0) + 1.0 / (60 + rank)
+    order = sorted(fused, key=lambda c: -fused[c])
     out: list[Chunk] = []
     per: dict[int, int] = {}
-    for i in order:
-        r = rows[int(i)]
+    for cid in order:
+        r = by_id[cid]
         if per_paper_cap and per.get(r["paper_id"], 0) >= per_paper_cap:
             continue
         per[r["paper_id"]] = per.get(r["paper_id"], 0) + 1
-        out.append(Chunk(r["id"], r["paper_id"], r["page"], r["text"], float(scores[i])))
+        out.append(Chunk(cid, r["paper_id"], r["page"], r["text"], fused[cid]))
         if len(out) >= top_k:
             break
+    if anchors and len(paper_ids) == 1:
+        have = {c.id for c in out}
+        first = min(rows, key=lambda r: (r["page"], r["idx"]))
+        lim = next((r for r in rows if re.search(r"\blimitation", r["text"], re.I)), None)
+        for r in (first, lim):
+            if r is not None and r["id"] not in have:
+                out.append(Chunk(r["id"], r["paper_id"], r["page"], r["text"], 0.0))
+                have.add(r["id"])
     return out
 
 
