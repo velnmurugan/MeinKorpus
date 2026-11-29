@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PaperDesk launcher (Linux/macOS). First run installs Python packages and, optionally, Ollama.
+# MeinKorpus launcher (Linux/macOS). First run installs Python packages and, optionally, Ollama.
 cd "$(dirname "$0")"
 if [ ! -d .venv ]; then
   python3 -m venv .venv && .venv/bin/pip install -e . || exit 1
@@ -14,4 +14,4 @@ fi
 if command -v ollama >/dev/null 2>&1; then
   curl -s -o /dev/null http://127.0.0.1:11434/api/tags 2>/dev/null || (nohup ollama serve >/dev/null 2>&1 &)
 fi
-exec .venv/bin/python -m paperdesk
+exec .venv/bin/python -m meinkorpus

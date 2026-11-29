@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================================
-rem  PaperDesk launcher for Windows.
+rem  MeinKorpus launcher for Windows.
 rem  First run: creates a Python venv, installs the Python packages, and installs
 rem  Ollama (local AI runtime) if it is missing. Internet is needed only for these
 rem  one-time installs and for downloading AI models from inside the app.
@@ -41,6 +41,6 @@ if not "%OLLAMA_EXE%"=="" (
 )
 
 rem ---- launch; if it dies at once, show the error instead of nothing
-.venv\Scripts\python -c "import paperdesk.app" || (echo PaperDesk failed to import. Run run_debug.bat to see the error. & pause & exit /b 1)
-start "" .venv\Scripts\pythonw -m paperdesk
+.venv\Scripts\python -c "import meinkorpus.app" || (echo MeinKorpus failed to import. Run run_debug.bat to see the error. & pause & exit /b 1)
+start "" .venv\Scripts\pythonw -m meinkorpus
 endlocal

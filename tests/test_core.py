@@ -3,10 +3,10 @@ import os
 import tempfile
 from pathlib import Path
 
-os.environ["PAPERDESK_HOME"] = tempfile.mkdtemp(prefix="paperdesk_test_")
+os.environ["MEINKORPUS_HOME"] = tempfile.mkdtemp(prefix="meinkorpus_test_")
 
-from paperdesk.core import library, pdfmeta  # noqa: E402
-from paperdesk.core.db import Database  # noqa: E402
+from meinkorpus.core import library, pdfmeta  # noqa: E402
+from meinkorpus.core.db import Database  # noqa: E402
 
 
 def _make_pdf(path: Path, title: str, authors: str, year: int = 2024) -> Path:
@@ -73,7 +73,7 @@ def test_roundtrip(tmp_path: Path):
 
 
 def test_importers_exporters(tmp_path: Path):
-    from paperdesk.core import citations, exporters, importers
+    from meinkorpus.core import citations, exporters, importers
     db = Database(tmp_path / "t.sqlite3")
     bib = '''@article{k1, title={Alpha Study of Hint Ladders in Tutoring Systems}, author={Doe, Jane and John Smith},
              year={2021}, journal={JLA}, doi={10.1/a}, keywords={hints, tutoring}}
@@ -114,7 +114,7 @@ def test_importers_exporters(tmp_path: Path):
     assert "[[" in exporters.paper_markdown(db, db.get_paper(papers["Alpha"].id))
     exporters.export_backup(db, tmp_path / "b.zip")
     import zipfile
-    assert "paperdesk.json" in zipfile.ZipFile(tmp_path / "b.zip").namelist()
+    assert "meinkorpus.json" in zipfile.ZipFile(tmp_path / "b.zip").namelist()
 
     # nested lists
     a = db.create_list("A"); b = db.create_list("B", parent_id=a); db.add_to_list(b, papers["Alpha"].id)
@@ -123,7 +123,7 @@ def test_importers_exporters(tmp_path: Path):
 
 
 def test_notes_features(tmp_path: Path):
-    from paperdesk.core import notes
+    from meinkorpus.core import notes
     db = Database(tmp_path / "n.sqlite3")
     a = library.add_reference(db, title="Hint Ladders in Tutoring", authors="Doe, Jane; Roe, Max", year=2022)
     b = library.add_reference(db, title="Hint Ladders Revisited", authors="Doe, Jane", year=2022)
@@ -156,8 +156,8 @@ def test_notes_features(tmp_path: Path):
 
 
 def test_v05_features(tmp_path: Path):
-    from paperdesk.core import citations, notes
-    from paperdesk.core.db import FACETS
+    from meinkorpus.core import citations, notes
+    from meinkorpus.core.db import FACETS
     db = Database(tmp_path / "v5.sqlite3")
     a = library.add_reference(db, title="Hint Ladders in Tutoring Systems", authors="Doe, Jane", year=2022)
     b = library.add_reference(db, title="Follow-up Study on Ladders", authors="Roe, Max", year=2024)
@@ -193,10 +193,10 @@ def test_v05_features(tmp_path: Path):
 
 
 def test_ai_pipeline_offline(tmp_path: Path):
-    from paperdesk.ai import index, tasks, verify
-    from paperdesk.ai.config import AIConfig
-    from paperdesk.ai.fake import FakeClient
-    from paperdesk.ai.ollama import AIError, OllamaClient
+    from meinkorpus.ai import index, tasks, verify
+    from meinkorpus.ai.config import AIConfig
+    from meinkorpus.ai.fake import FakeClient
+    from meinkorpus.ai.ollama import AIError, OllamaClient
     import pytest
     with pytest.raises(AIError):
         OllamaClient("example.com")
@@ -224,7 +224,7 @@ def test_ai_pipeline_offline(tmp_path: Path):
 
 
 def test_v07_features(tmp_path: Path):
-    from paperdesk.core import cite, dupes, pdfannots
+    from meinkorpus.core import cite, dupes, pdfannots
     db = Database(tmp_path / "v7.sqlite3")
     a = library.add_reference(db, title="Scaffolding Hints in Tutoring Systems", authors="Doe, Jane; Roe, Max", year=2024,
                               venue="Journal of Learning Analytics", volume="11", pages="1--20", doi="10.1/x")
@@ -261,10 +261,10 @@ def test_v07_features(tmp_path: Path):
 
 
 def test_references_and_hybrid_search(tmp_path: Path):
-    from paperdesk.ai import index
-    from paperdesk.ai.config import AIConfig
-    from paperdesk.ai.fake import FakeClient
-    from paperdesk.core import references
+    from meinkorpus.ai import index
+    from meinkorpus.ai.config import AIConfig
+    from meinkorpus.ai.fake import FakeClient
+    from meinkorpus.core import references
     db = Database(tmp_path / "r.sqlite3")
     a = library.add_reference(db, title="Citing Paper About Tutors", authors="Roe, Max", year=2025)
     db.update_paper(a, file_path="x.pdf")
@@ -298,7 +298,7 @@ def test_no_network_imports():
     """The app must never import networking modules."""
     import ast
     banned = {"socket", "urllib", "http", "requests", "httpx", "aiohttp", "ssl", "ftplib", "smtplib", "websocket"}
-    root = Path(__file__).resolve().parents[1] / "paperdesk"
+    root = Path(__file__).resolve().parents[1] / "meinkorpus"
     for f in root.rglob("*.py"):
         if f.name == "ollama.py" and f.parent.name == "ai":
             src = f.read_text(encoding="utf-8")

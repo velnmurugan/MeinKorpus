@@ -1,5 +1,5 @@
 [project]
-name = "paperdesk"
+name = "meinkorpus"
 version = "0.8.0"
 description = "Offline desktop paper library: PDFs, tags, reading lists, notes. No network access."
 requires-python = ">=3.10"
@@ -12,14 +12,14 @@ dependencies = [
 ]
 
 [project.scripts]
-paperdesk = "paperdesk.app:main"
+meinkorpus = "meinkorpus.app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["paperdesk*"]
+include = ["meinkorpus*"]
 
 [tool.setuptools.package-data]
-paperdesk = ["core/schema.sql", "resources/csl/*.csl", "resources/csl/*.xml"]
+meinkorpus = ["core/schema.sql", "resources/csl/*.csl", "resources/csl/*.xml"]
