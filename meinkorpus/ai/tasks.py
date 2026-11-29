@@ -101,8 +101,9 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
     prompt = (
         f"Question: {question}\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
         + ("If different papers disagree, say so explicitly. " if multi else "")
-        + f"If the passages do not contain the answer, reply exactly: '{none}' and, if useful, say what the paper does report instead. "
-        "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain).\n\n"
+        + f"FIRST sentence: a direct verdict — the answer, or exactly '{none}' when the passages do not contain it; only afterwards add what the paper does report instead. "
+        "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain). "
+        "When a cited sentence contains several statistics (percentages, kappa, chi-square, effect sizes, n), report all of them.\n\n"
         + _passages(chunks, db, multi)
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],

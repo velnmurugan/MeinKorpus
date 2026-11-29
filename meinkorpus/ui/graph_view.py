@@ -114,6 +114,7 @@ class GraphView(QWidget):
         self.ext.addItem("External works cited ≥ 3×", 3)
         self.ext.addItem("All external works", 1)
         self.ext.setToolTip("Works cited in reference lists that are NOT in your library (hollow nodes). Run Paper → Extract references first.")
+        self.ext.setCurrentIndex(1)
         self.ext.currentIndexChanged.connect(self.rebuild)
         self.only_linked = QCheckBox("Hide unlinked papers")
         self.only_linked.setChecked(True)
@@ -170,18 +171,25 @@ class GraphView(QWidget):
         elif self.only_linked.isChecked():
             linked = {l["from_id"] for l in links} | {l["to_id"] for l in links}
             papers = {k: v for k, v in papers.items() if k in linked}
-        if not papers:
-            t = self.scene.addText("No links yet. Use Paper → Extract references (also detects citations), or add relations in the Related tab.")
-            t.setDefaultTextColor(QColor("#888"))
-            return
-        cited = self.db.cited_by_counts()
+        all_papers = {p.id: p for p in self.db.list_papers()}
         ext_min = self.ext.currentData() or 0
         ext_works = []
         if ext_min and (not rel or rel == "cites"):
             ext_works = references.cited_works(self.db, min_count=ext_min, only_missing=True)
-            if self.scope.currentIndex() == 1 and self.focus_id in papers:
+            if self.scope.currentIndex() == 1 and self.focus_id in all_papers:
                 ext_works = [w for w in ext_works if self.focus_id in w["citing"]]
-            ext_works = [w for w in ext_works if any(c in papers for c in w["citing"])][:120]
+        if not papers and ext_works:
+            # library papers are unlinked among themselves but cite external works: show the citing ones
+            papers = {pid: p for pid, p in all_papers.items() if any(pid in w["citing"] for w in ext_works)}
+        ext_works = [w for w in ext_works if any(c in papers for c in w["citing"])][:120]
+        if not papers:
+            n_ext = len(references.cited_works(self.db, min_count=1, only_missing=True))
+            msg = ("No links between your papers yet." + (f" {n_ext} cited works were extracted — choose 'All external works' above to see them, "
+                   "or add the cited papers to the library." if n_ext else " Use Paper → Extract references, or add relations in the Related tab."))
+            t = self.scene.addText(msg)
+            t.setDefaultTextColor(QColor("#888"))
+            return
+        cited = self.db.cited_by_counts()
         nodes: dict = {}
         n = len(papers) + len(ext_works)
         R = 60 + 18 * n

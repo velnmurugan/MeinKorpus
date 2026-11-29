@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from meinkorpus.core.db import FACETS, PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
 from meinkorpus.core import cite, notes as notes_core
 from meinkorpus.ui.cite_editor import CiteTextEdit
+from meinkorpus.ui.rich_notes import RichNotes
 from meinkorpus.ui.tag_editor import TagEditor
 from meinkorpus.ui.widgets import StarRating
 
@@ -37,7 +38,7 @@ class DetailPane(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_info(), "Info")
         self.tabs.addTab(self._build_text("summary"), "Summary")
-        self.tabs.addTab(self._build_text("notes"), "Notes")
+        self.tabs.addTab(self._build_rich_notes(), "Notes")
         self.tabs.addTab(self._build_review(), "Review")
         self.tabs.addTab(self._build_related(), "Related")
         self.tabs.addTab(self._build_selftest(), "Self-test")
@@ -179,6 +180,27 @@ class DetailPane(QWidget):
         lay.addLayout(head)
         lay.addWidget(edit)
         return w
+
+    def _build_rich_notes(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        self.notes_rich = RichNotes(self.db)
+        self.notes_rich.edit.setPlaceholderText("Notes (also editable while reading). Ctrl+T = dated entry, @ = cite, paste screenshots, '- ' / '1. ' / '[] ' / '# ' + space.")
+        self.notes_rich.changed.connect(self._notes_rich_changed)
+        lay.addWidget(self.notes_rich, 1)
+        return w
+
+    def _notes_rich_changed(self, md: str):
+        if self.paper and not self._loading and md != self.paper.notes:
+            self.db.update_paper(self.paper.id, notes=md)
+            self.paper = self.db.get_paper(self.paper.id)
+            self.paper_saved.emit(self.paper.id)
+
+    @property
+    def notes(self):
+        """Compatibility: main window inserts drafts via .notes.insert_at_cursor."""
+        return _NotesProxy(self.notes_rich)
 
     def _build_review(self) -> QWidget:
         w = QWidget()
@@ -489,11 +511,10 @@ class DetailPane(QWidget):
         self.tags.set_tags(paper.tags)
         self.abstract.setPlainText(paper.abstract)
         self.summary.setPlainText(paper.summary)
-        self.notes.setPlainText(paper.notes)
+        self.notes_rich.set_markdown(paper.notes, f"last change {paper.updated_at[:16]}")
         self._refresh_cite()
         self.bibkey.setText(paper.bibkey)
         self.summary.refresh_papers()
-        self.notes.refresh_papers()
         if paper.file_path:
             self.file_label.setText(f"{paper.file_path}  ·  {paper.page_count} pages  ·  added {paper.added_at[:10]}")
         else:
@@ -628,7 +649,7 @@ class DetailPane(QWidget):
             rating=self.rating.value(),
             abstract=self.abstract.toPlainText().strip(),
             summary=self.summary.toPlainText(),
-            notes=self.notes.toPlainText(),
+            notes=self.notes_rich.markdown() if self.notes_rich.markdown().strip() or not self.paper.notes.strip() else self.paper.notes,
         )
         self.db.set_tags(pid, self.tags.tags())
         for name, e in self._field_edits.items():
@@ -637,16 +658,28 @@ class DetailPane(QWidget):
         self.paper_saved.emit(pid)
 
     def set_notes_external(self, pid: int, text: str) -> None:
-        if self.paper and self.paper.id == pid and self.notes.toPlainText() != text:
+        if self.paper and self.paper.id == pid:
             self._loading = True
-            self.notes.setPlainText(text)
+            self.notes_rich.set_external(text)
             self._loading = False
             self.paper = self.db.get_paper(pid)
 
     def flush(self) -> None:
+        self.notes_rich.flush()
         if self._timer.isActive():
             self._timer.stop()
             self.save()
+
+
+class _NotesProxy:
+    def __init__(self, rich):
+        self.rich = rich
+
+    def insert_at_cursor(self, text: str):
+        self.rich.edit.insert_markdown_at_end(text)
+
+    def toPlainText(self):
+        return self.rich.markdown()
 
 
 class _LinkDialog(QDialog):

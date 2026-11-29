@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -293,6 +293,8 @@ class AIPanel(QWidget):
         if self.scope.currentData() == "selected":
             self.refresh_header()
 
+    selection_provider = None   # callable -> list[int]; set by the main window (read at ask time)
+
     def _scope_changed(self, *_):
         self.tag_btn.setVisible(self.scope.currentData() == "tags")
         self.refresh_header()
@@ -341,7 +343,10 @@ class AIPanel(QWidget):
     def _scope_ids(self) -> list[int]:
         kind = self.scope.currentData()
         if kind == "selected":
-            return [i for i in self._selected_ids if (p := self.db.get_paper(i)) and p.file_path]
+            ids = list(self.selection_provider()) if self.selection_provider else list(self._selected_ids)
+            if not ids and self.paper:
+                ids = [self.paper.id]
+            return [i for i in ids if (p := self.db.get_paper(i)) and p.file_path]
         if kind == "collection":
             return [p.id for p in self.db.list_papers(list_id=self.collection_id) if p.file_path] if self.collection_id is not None else []
         if kind == "tags":
@@ -376,28 +381,59 @@ class AIPanel(QWidget):
             return
         client = make_client(cfg)
         self.out.clear()
+        self._stage = "preparing"
+        self._t0 = __import__("time").time()
+        self._label = label
         self.verdict.setText(f"{label} … (local model {cfg.gen_model})")
         self.b_insert.setEnabled(False)
         self.b_stop.setEnabled(True)
+        for b in (self.b_ask, self.b_claim, self.b_summary, self.b_questions, self.b_index):
+            b.setEnabled(False)
         self._buf = []
+        self._tick = QTimer(self)
+        self._tick.setInterval(500)
+        self._tick.timeout.connect(self._show_progress)
+        self._tick.start()
+        self._show_progress()
         self._thread = QThread(self)
         self._worker = _Worker(fn, self.db.path, client, cfg, *args)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.token.connect(self._on_token)
-        self._worker.progress.connect(lambda i, n, pid: self.verdict.setText(f"Indexing paper {i + 1}/{n} …"))
+        self._worker.progress.connect(lambda i, n, pid: setattr(self, "_stage", f"indexing paper {i + 1}/{n} (embedding text, first time only)"))
         self._worker.done.connect(self._on_done)
         self._worker.failed.connect(self._on_failed)
         self._worker.done.connect(self._thread.quit)
         self._worker.failed.connect(self._thread.quit)
         self._thread.start()
 
+    def _show_progress(self):
+        import time
+        el = int(time.time() - self._t0)
+        dots = "." * (el % 4)
+        if not self._buf:
+            stage = self._stage if self._stage != "preparing" else ("retrieving passages" if el > 1 else "preparing")
+            self.out.setHtml(f"<p style='color:#607d8b'>⏳ {self._label}: {stage}{dots}<br>"
+                             f"<span style='font-size:11px'>{el}s elapsed · local model, first call loads it into the GPU (10–30 s)</span></p>")
+        self.verdict.setText(f"{self._label} … {self._stage if self._buf == [] else 'generating'} · {el}s")
+
     def _on_token(self, tok: str):
+        if not self._buf:
+            self._stage = "generating"
         self._buf.append(tok)
         self.out.setPlainText("".join(self._buf))
         self.out.moveCursor(QTextCursor.End)
 
+    def _finish_ui(self):
+        if getattr(self, "_tick", None):
+            self._tick.stop()
+        self.b_stop.setEnabled(False)
+        self.refresh_header()
+
     def _on_done(self, res: tasks.Result):
+        self._finish_ui()
+        import time
+        el = int(time.time() - self._t0)
         keys = {p.id: p.bibkey for p in self.db.list_papers()}
         res.text = verify.repair_citations(res.text, res.evidence, keys)
         self.result = res
@@ -408,21 +444,21 @@ class AIPanel(QWidget):
         html = verify.CITE.sub(lambda m: f'<a href="cite:{m.group(1) or ""}:{m.group(2)}" style="color:#2f6fdb;text-decoration:none">{m.group(0)}</a>', html)
         self.out.setHtml(html)
         bad = total - ok
-        self.verdict.setText(f"Done. {ok}/{total} sentences supported by their cited passage" + (f" — {bad} to verify (red/yellow)." if bad else ".")
+        self.verdict.setText(f"Done in {el}s. {ok}/{total} sentences supported by their cited passage" + (f" — {bad} to verify (red/yellow)." if bad else ".")
                              + " Click a citation to open the page. This is a draft, not a summary.")
         self.b_insert.setEnabled(True)
-        self.b_stop.setEnabled(False)
 
     def _on_failed(self, msg: str):
+        self._finish_ui()
+        self.out.setHtml(f"<p style='color:#c0392b'>Failed: {msg}</p>")
         self.verdict.setText(f"Failed: {msg}")
-        self.b_stop.setEnabled(False)
 
     def _stop(self):
         if self._thread and self._thread.isRunning():
             self._thread.requestInterruption()
             self._thread.quit()
             self.verdict.setText("Stopped (the model may finish its current step in the background).")
-            self.b_stop.setEnabled(False)
+            self._finish_ui()
 
     def _do_summary(self):
         if not self.paper:

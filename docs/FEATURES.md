@@ -8,7 +8,7 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
-## Features (v0.8)
+## Features (v0.9)
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
@@ -41,6 +41,17 @@ you own. The optional AI features run a local model on your own GPU through Olla
   with a note). *Paper → Detect citations* scans every PDF's reference list and links papers that cite
   each other inside your library. *Graph* tab shows the citation/relation network (node size = cited-by
   count, colour = status, dashed = auto-detected).
+- **Rich notes (Notion-style)** — the Notes tab and the reader's notes pane are a rich editor that stores
+  Markdown: headings, bold/italic/strike/code, text highlight colours, bullet/numbered lists, checklists
+  (double-click the box), quote blocks, tables, images (paste a screenshot with Ctrl+V — stored under
+  `library/notes_images`), `@`-citations, Markdown shortcuts (`# `, `- `, `1. `, `[] `, `> ` + space), and
+  **dated entries** (Ctrl+T inserts a heading with date and time). "Insert selection as quote" drops the selected PDF
+  passage in as a block quote with `[@key, p. N]`. Same text in the reader and in Details; AI drafts insert here too.
+- **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
+  Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
+  Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **AI panel feedback** — stage indicator (preparing → indexing → retrieving → generating) with elapsed time;
+  buttons disabled while a task runs; "Selected in table" scope reads the selection at the moment you ask.
 - **Reference extraction** (*Paper → Extract references*) — parses every PDF's reference list offline (ACM, APA,
   IEEE styles; DOIs, authors, year, title, venue). *Citations* tab: all cited works across your library ranked by
   how many of your papers cite them, ✓ = you have it, filter "only missing" → the citation-chasing list; right-click

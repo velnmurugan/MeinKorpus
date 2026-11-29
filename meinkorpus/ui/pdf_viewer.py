@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from meinkorpus.core.db import FACETS, Database, Paper
 from meinkorpus.ui.pdf_view import Annot, PdfView
+from meinkorpus.ui.rich_notes import RichNotes
 
 HL_COLORS = [("Yellow", "#ffe066"), ("Green", "#b2f2bb"), ("Blue", "#a5d8ff"), ("Pink", "#ffc9de"), ("Orange", "#ffd8a8")]
 
@@ -76,13 +77,9 @@ class PdfViewer(QWidget):
         self.hl_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.hl_list.customContextMenuRequested.connect(self._hl_menu)
 
-        self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Notes while reading (Markdown). Saved automatically; same text as the Notes tab.")
-        self._notes_timer = QTimer(self)
-        self._notes_timer.setSingleShot(True)
-        self._notes_timer.setInterval(700)
-        self._notes_timer.timeout.connect(self._save_notes)
-        self.notes.textChanged.connect(lambda: self._notes_timer.start() if self.paper and not self._loading else None)
+        self.rich = RichNotes(db)
+        self.rich.edit.setPlaceholderText("Notes while reading. Ctrl+T starts a dated entry; paste screenshots with Ctrl+V; type @ to cite; '- ', '1. ', '[] ', '# ' + space format as in Notion.")
+        self.rich.changed.connect(self._save_notes_md)
         self._loading = False
 
         hl_box = QWidget()
@@ -107,29 +104,32 @@ class PdfViewer(QWidget):
         n_lay = QVBoxLayout(notes_box)
         n_lay.setContentsMargins(4, 4, 0, 0)
         n_head = QHBoxLayout()
-        n_head.addWidget(QLabel("<b>Reading notes</b>"))
+        self.notes_title = QLabel("<b>Notes</b>")
+        n_head.addWidget(self.notes_title)
         n_head.addStretch()
         ins = QToolButton()
-        ins.setText("Insert selection")
-        ins.setToolTip("Insert the currently selected PDF text as a quote (Ctrl+Shift+Q)")
-        ins.setShortcut(QKeySequence("Ctrl+Shift+Q"))
+        ins.setText("⤵ Insert selection as quote")
+        ins.setToolTip("Insert the currently selected PDF text as a quote with page (Ctrl+Shift+I)")
+        ins.setShortcut(QKeySequence("Ctrl+Shift+I"))
         ins.clicked.connect(self._insert_selection)
         n_head.addWidget(ins)
         n_lay.addLayout(n_head)
-        n_lay.addWidget(self.notes)
+        n_lay.addWidget(self.rich, 1)
 
-        side = QSplitter(Qt.Vertical)
-        side.addWidget(hl_box)
-        side.addWidget(notes_box)
-        side.setSizes([300, 400])
+        self.side_tabs = QTabWidget()
+        self.side_tabs.addTab(notes_box, "Notes")
+        self.side_tabs.addTab(hl_box, "Highlights")
+        side = self.side_tabs
 
         self.split = QSplitter(Qt.Horizontal)
         self.split.addWidget(self.outline)
         self.split.addWidget(self.view)
         self.split.addWidget(side)
-        self.split.setSizes([180, 700, 320])
+        self.split.setSizes([180, 700, 420])
         self.split.setStretchFactor(1, 3)
-        self.split.setStretchFactor(2, 1)
+        self.split.setStretchFactor(2, 2)
+        self.split.setOpaqueResize(False)
+        self.split.setHandleWidth(7)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -233,9 +233,9 @@ class PdfViewer(QWidget):
             self.set_notes_external(paper.notes)
             self.reload_highlights()
             return
+        self.rich.flush()
         if self.paper and (paper is None or self.paper.id != paper.id):
             self._save_position()
-            self._notes_timer.stop()
             self._save_notes()
             self._end_session()
         self.paper = paper
@@ -245,7 +245,7 @@ class PdfViewer(QWidget):
         self._loading = True
         if not paper or not paper.abs_path.exists():
             self.view.load(None)
-            self.notes.setPlainText("")
+            self.rich.set_markdown("")
             self.page_total.setText(" / 0 ")
             self._loading = False
             return
@@ -254,7 +254,8 @@ class PdfViewer(QWidget):
         n = self.view.page_count()
         self.page_box.setMaximum(max(1, n))
         self.page_total.setText(f" / {n} ")
-        self.notes.setPlainText(paper.notes)
+        self.rich.set_markdown(paper.notes, f"notes of: {paper.title[:60]} · last change {paper.updated_at[:16]}")
+        self.notes_title.setText(f"<b>Notes</b> — {paper.first_author.split(',')[0] if paper.first_author else ''} ({paper.year or 'n.d.'})")
         self._loading = False
         if paper.last_page and paper.last_page < n:
             QTimer.singleShot(0, lambda: self.go_to(paper.last_page))
@@ -301,25 +302,30 @@ class PdfViewer(QWidget):
             self.db.end_session(self._session_id, self.view.current_page(), self._session_hl)
             self._session_id = None
 
+    def _save_notes_md(self, md: str) -> None:
+        if self.paper and md != self.db.get_paper(self.paper.id).notes:
+            self.db.update_paper(self.paper.id, notes=md)
+            self.notes_changed.emit(self.paper.id, md)
+
     def _save_notes(self) -> None:
-        if self.paper:
-            text = self.notes.toPlainText()
-            if text != self.db.get_paper(self.paper.id).notes:
-                self.db.update_paper(self.paper.id, notes=text)
-                self.notes_changed.emit(self.paper.id, text)
+        self.rich.flush()
 
     def set_notes_external(self, text: str) -> None:
         """Called when the Details pane changed the notes."""
-        if self.notes.toPlainText() != text:
-            self._loading = True
-            cur = self.notes.textCursor()
-            self.notes.setPlainText(text)
-            self.notes.setTextCursor(cur)
-            self._loading = False
+        self.rich.set_external(text)
+
+    def enter_read_mode(self, on: bool) -> None:
+        """Read mode: outline hidden, PDF and notes share the space half/half."""
+        total = sum(self.split.sizes()) or 1400
+        if on:
+            self._pre_sizes = self.split.sizes()
+            self.split.setSizes([0, total // 2, total - total // 2])
+            self.side_tabs.setCurrentIndex(0)
+        else:
+            self.split.setSizes(getattr(self, "_pre_sizes", None) or [180, total * 2 // 3, total // 3])
 
     def flush(self) -> None:
-        self._notes_timer.stop()
-        self._save_notes()
+        self.rich.flush()
         self._save_position()
 
     def hide_reader(self) -> None:
@@ -481,22 +487,18 @@ class PdfViewer(QWidget):
             self.db.add_question(self.paper.id, q.strip(), h["text"].strip(), source_hl=h["id"])
 
     # ---------------------------------------------------------------- notes
+    def _cite_tag(self, page: int) -> str:
+        return f"[@{self.paper.bibkey}, p. {page + 1}]" if self.paper and self.paper.bibkey else f"(p. {page + 1})"
+
     def _insert_selection(self) -> None:
         t = self.view.selected_text().strip()
         if t:
-            self._append_notes(f"> {t} (p.{self.view._sel_page + 1})\n\n")
+            self.side_tabs.setCurrentIndex(0)
+            self.rich.edit.insert_quote_block(" ".join(t.split()), self._cite_tag(self.view._sel_page))
 
     def _insert_quote(self, h: dict) -> None:
-        self._append_notes(f"> {h['text'].strip()} (p.{h['page'] + 1})\n\n")
-
-    def _append_notes(self, text: str) -> None:
-        cur = self.notes.textCursor()
-        cur.movePosition(cur.MoveOperation.End)
-        if self.notes.toPlainText() and not self.notes.toPlainText().endswith("\n"):
-            cur.insertText("\n")
-        cur.insertText(text)
-        self.notes.setTextCursor(cur)
-        self.notes.setFocus()
+        self.side_tabs.setCurrentIndex(0)
+        self.rich.edit.insert_quote_block(" ".join(h["text"].split()), self._cite_tag(h["page"]))
 
     def _copy_all(self) -> None:
         from PySide6.QtGui import QGuiApplication

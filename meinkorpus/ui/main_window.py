@@ -95,6 +95,8 @@ class MainWindow(QMainWindow):
         split.setSizes([220, 640, 600])
         split.setStretchFactor(1, 2)
         split.setStretchFactor(2, 2)
+        split.setOpaqueResize(False)      # drag shows a guide line and resizes on release: no lag from re-rendering the PDF while dragging
+        split.setHandleWidth(7)
         self.split = split
         self._browse_sizes: list[int] | None = None
         self.setCentralWidget(split)
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
         self.sidebar.papers_dropped.connect(self._on_drop_to_sidebar)
         self.table.current_paper_changed.connect(self._on_paper)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self.ai.set_selection([p.id for p in self.table.selected_papers()]))
+        self.ai.selection_provider = lambda: [p.id for p in self.table.selected_papers()] or ([self.table.current_paper().id] if self.table.current_paper() else [])
         self.table.open_requested.connect(self._open_reader)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
@@ -169,6 +172,13 @@ class MainWindow(QMainWindow):
         self.a_copy_bibl = act("Copy formatted bibliography", self._copy_bibliography, "Ctrl+Shift+C", "Formatted references of the selection in the chosen style → paste into Word")
         self.a_folder = act("Open library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
         self.a_find = act("Find", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F")
+        self.a_readmode = act("Read mode", self.toggle_read_mode, "F11", "Hide library and table: PDF left, notes right (F11 toggles back)")
+        self.a_readmode.setCheckable(True)
+        self.a_split_left = act("Move split left", lambda: self._nudge_split(-1), "Ctrl+Shift+Left")
+        self.a_split_right = act("Move split right", lambda: self._nudge_split(+1), "Ctrl+Shift+Right")
+        self.a_layout_browse = act("Layout: browse", lambda: self._set_layout("browse"), "Ctrl+1")
+        self.a_layout_read = act("Layout: reading", lambda: self._set_layout("read"), "Ctrl+2")
+        self.a_layout_write = act("Layout: writing", lambda: self._set_layout("write"), "Ctrl+3")
         self.a_about = act("About", self._about)
         self.a_quit = act("Quit", self.close, "Ctrl+Q")
 
@@ -187,7 +197,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_import, self.a_import_dir, self.a_new_list):
             tb.addAction(a)
         tb.addSeparator()
-        for a in (self.a_read, self.a_delete):
+        for a in (self.a_read, self.a_readmode, self.a_delete):
             tb.addAction(a)
         tb.addSeparator()
         exp_btn = QMenu("Export", self)
@@ -224,6 +234,11 @@ class MainWindow(QMainWindow):
         p.addAction(self.a_annot_out)
         v = m.addMenu("&View")
         v.addAction(self.a_find)
+        v.addAction(self.a_readmode)
+        v.addSeparator()
+        for a in (self.a_layout_browse, self.a_layout_read, self.a_layout_write, self.a_split_left, self.a_split_right):
+            v.addAction(a)
+        v.addSeparator()
         v.addAction(QAction("Show graph", self, triggered=lambda: self.right.setCurrentWidget(self.graph), shortcut=QKeySequence("Ctrl+G")))
         v.addAction(QAction("Review due questions…", self, triggered=self._review_due, shortcut=QKeySequence("Ctrl+Shift+V")))
         t = m.addMenu("&AI")
@@ -479,6 +494,49 @@ class MainWindow(QMainWindow):
             self.search.clear()
             self.table.select_paper(pid)
         self.right.setCurrentWidget(self.details)
+
+    # ------------------------------------------------------------- layouts
+    def _nudge_split(self, direction: int):
+        sizes = self.split.sizes()
+        total = sum(sizes)
+        step = max(40, total // 12) * direction
+        mid = max(0, sizes[1] + step)
+        right = max(200, total - sizes[0] - mid)
+        self.split.setSizes([sizes[0], total - sizes[0] - right, right])
+
+    def _set_layout(self, name: str):
+        total = sum(self.split.sizes())
+        if name == "browse":
+            self.split.setSizes([220, int(total * 0.45), total - 220 - int(total * 0.45)])
+            self.right.setCurrentWidget(self.details)
+        elif name == "read":
+            self.split.setSizes([0, 0, total])
+            self.right.setCurrentWidget(self.viewer)
+        elif name == "write":
+            self.split.setSizes([200, int(total * 0.25), total - 200 - int(total * 0.25)])
+            self.right.setCurrentWidget(self.collection if self.collection.list_id is not None else self.details)
+        self._browse_sizes = None
+
+    def toggle_read_mode(self, on: bool | None = None):
+        on = self.a_readmode.isChecked() if on is None else on
+        self.a_readmode.setChecked(on)
+        if on:
+            self._pre_read_sizes = self.split.sizes()
+            self.menuBar().setVisible(False)
+            self.split.setSizes([0, 0, sum(self._pre_read_sizes)])
+            self.right.setCurrentWidget(self.viewer)
+            self.viewer.enter_read_mode(True)
+            self._browse_sizes = None
+        else:
+            self.menuBar().setVisible(True)
+            self.viewer.enter_read_mode(False)
+            self.split.setSizes(getattr(self, "_pre_read_sizes", None) or [220, 640, 600])
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.a_readmode.isChecked():
+            self.toggle_read_mode(False)
+        else:
+            super().keyPressEvent(e)
 
     def _on_right_tab(self, idx: int):
         self.details.flush()
