@@ -12,6 +12,7 @@ from typing import Callable
 
 from paperdesk.ai import index
 from paperdesk.ai.config import AIConfig
+from paperdesk.core import library
 from paperdesk.ai.index import Chunk
 from paperdesk.ai.ollama import OllamaClient
 from paperdesk.core.db import FACETS, Database, Paper
@@ -55,9 +56,10 @@ def _full_text_budget(pages: list[str], num_ctx: int) -> list[tuple[int, str]]:
 # ------------------------------------------------------------------ summary
 def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper: Paper,
                        on_token: Callable[[str], None] | None = None) -> Result:
+    library.ensure_text(db, paper.id)
     pages = db.text_of(paper.id)
     if not pages:
-        return Result("No extracted text for this paper (reference only or scanned PDF).", task="summary")
+        return Result("No extractable text for this paper (reference only, or a scanned PDF without a text layer).", task="summary")
     sel = _full_text_budget(pages, cfg.num_ctx)
     body = "\n\n".join(f"=== PAGE {i + 1} ===\n{t}" for i, t in sel)
     truncated = len(sel) < len(pages)
@@ -79,12 +81,14 @@ def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper:
 # -------------------------------------------------------------------- Q&A
 def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_ids: list[int],
         on_token: Callable[[str], None] | None = None, progress=None) -> Result:
+    for pid in paper_ids:
+        library.ensure_text(db, pid)
     index.ensure_indexed(db, client, paper_ids, cfg.embed_model, cfg.chunk_tokens, progress)
     multi = len(paper_ids) > 1
     chunks = index.search(db, client, question, cfg.embed_model, paper_ids, top_k=cfg.top_k * (2 if multi else 1),
                           per_paper_cap=3 if multi else None)
     if not chunks:
-        return Result("No indexed text available for the selected paper(s).", task="ask")
+        return Result("No text could be indexed for the selected paper(s) — reference-only records or scanned PDFs without a text layer.", task="ask")
     cite = "[@bibkey, p. N] exactly as given in the passage header" if multi else "[p. N]"
     prompt = (
         f"Question: {question}\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
@@ -99,6 +103,8 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
 # ------------------------------------------------------------- claim check
 def claim_check(db: Database, client: OllamaClient, cfg: AIConfig, claim: str, paper_ids: list[int],
                 on_token: Callable[[str], None] | None = None, progress=None) -> Result:
+    for pid in paper_ids:
+        library.ensure_text(db, pid)
     index.ensure_indexed(db, client, paper_ids, cfg.embed_model, cfg.chunk_tokens, progress)
     chunks = index.search(db, client, claim, cfg.embed_model, paper_ids, top_k=4 * len(paper_ids), per_paper_cap=4)
     if not chunks:
@@ -118,9 +124,10 @@ def claim_check(db: Database, client: OllamaClient, cfg: AIConfig, claim: str, p
 # ---------------------------------------------------------- questions
 def suggest_questions(db: Database, client: OllamaClient, cfg: AIConfig, paper: Paper, n: int = 5,
                       on_token: Callable[[str], None] | None = None) -> Result:
+    library.ensure_text(db, paper.id)
     pages = db.text_of(paper.id)
     if not pages:
-        return Result("No extracted text.", task="questions")
+        return Result("No extractable text.", task="questions")
     sel = _full_text_budget(pages, min(cfg.num_ctx, 12288))
     body = "\n\n".join(f"=== PAGE {i + 1} ===\n{t}" for i, t in sel)
     prompt = (

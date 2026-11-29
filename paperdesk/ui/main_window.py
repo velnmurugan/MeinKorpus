@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Qt
+from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -124,6 +124,7 @@ class MainWindow(QMainWindow):
         self.graph.paper_activated.connect(self._jump_to)
 
         self._refresh_all()
+        QTimer.singleShot(300, self._backfill_text)
         st = self.db.reading_stats()
         self._status(f"Library: {paths.library_dir()}   ·   last 7 days: {st['sessions_7d']} reading sessions, {st['minutes_7d']} min, {st['papers_7d']} papers")
 
@@ -565,6 +566,22 @@ class MainWindow(QMainWindow):
         self._status(f"Citation detection: {n} new link(s).")
         if n:
             self.right.setCurrentWidget(self.graph)
+
+    def _backfill_text(self):
+        """Papers imported before text caching existed: extract once so search, citation detection and AI work."""
+        todo = library.papers_missing_text(self.db)
+        if not todo:
+            return
+        dlg = self._progress(f"Extracting text of {len(todo)} older PDF(s) for search and AI…", len(todo))
+
+        def prog(i, n, title):
+            dlg.setLabelText(title[:70])
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+        n = library.ensure_texts(self.db, prog)
+        dlg.setValue(len(todo))
+        self._status(f"Text extracted for {n} paper(s).")
 
     def _find_dupes(self):
         self.details.flush()

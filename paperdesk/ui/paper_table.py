@@ -169,7 +169,7 @@ class PaperTable(QTableView):
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setMinimumSectionSize(22)
         hh.setSectionsMovable(True)
-        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_DEPTH, 62), (C_PRIO, 60),
+        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_DEPTH, 78), (C_PRIO, 60),
                      (C_RATING, 62), (C_TAGS, 150), (C_CITED, 60), (C_PAGES, 48), (C_ADDED, 80), (C_READ, 80)):
             self.setColumnWidth(c, w)
         for c in DEFAULT_HIDDEN:

@@ -86,6 +86,36 @@ def import_pdf(db: Database, src: Path, *, copy: bool = True, tags: list[str] | 
     return ImportResult(src, pid)
 
 
+def papers_missing_text(db: Database) -> list[Paper]:
+    return [p for p in db.list_papers(has_pdf=True) if p.abs_path.exists() and not db.has_text(p.id)]
+
+
+def ensure_text(db: Database, paper_id: int) -> bool:
+    """Extract and cache page text if missing (papers imported before v0.3). Returns True if text exists."""
+    if db.has_text(paper_id):
+        return True
+    p = db.get_paper(paper_id)
+    if not p or not p.has_pdf:
+        return False
+    pages = pdfmeta.page_texts(p.abs_path)
+    if not any(t.strip() for t in pages):
+        return False
+    db.store_text(paper_id, pages)
+    if not p.page_count:
+        db.update_paper(paper_id, page_count=len(pages))
+    return True
+
+
+def ensure_texts(db: Database, progress=None) -> int:
+    todo = papers_missing_text(db)
+    n = 0
+    for i, p in enumerate(todo):
+        if progress:
+            progress(i, len(todo), p.title)
+        n += int(ensure_text(db, p.id))
+    return n
+
+
 def attach_pdf(db: Database, paper_id: int, src: Path) -> str:
     """Attach a PDF to a metadata-only record. Returns '' or an error message."""
     p = db.get_paper(paper_id)
