@@ -55,6 +55,12 @@ you own. The optional AI features run a local model on your own GPU through Olla
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
 - **AI panel feedback** — stage indicator (preparing → indexing → retrieving → generating) with elapsed time;
   buttons disabled while a task runs; "Selected in table" scope reads the selection at the moment you ask.
+- **Graph readability** — labels of small nodes appear only when zoomed in (or hovered: hovering a node shows its full
+  title and highlights its edges); scope "Selected paper: 2 hops" shows what the selected paper cites, and what those cite.
+- **Work merging** — references to the same work in different styles ("Devlin, J. 2018" vs "Jacob Devlin 2019",
+  truncated titles) are merged into one node, so citation counts add up.
+- **Junk titles** — Paper → "Re-detect title/authors from PDF" (selection) and "Fix junk titles in whole library…"
+  replace file-name-like titles (`inr-019.dvi`, `Proceedings of…`) with the title read from the first page.
 - **Reference extraction** (*Paper → Extract references*) — parses every PDF's reference list offline (ACM, APA,
   IEEE styles; DOIs, authors, year, title, venue). *Citations* tab: all cited works across your library ranked by
   how many of your papers cite them, ✓ = you have it, filter "only missing" → the citation-chasing list; right-click

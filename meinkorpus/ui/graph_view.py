@@ -31,12 +31,38 @@ class _Node(QGraphicsEllipseItem):
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
         self.setZValue(2)
         self.setToolTip(title)
-        self.label = QGraphicsSimpleTextItem(title[:38] + ("…" if len(title) > 38 else ""), self)
+        self.setAcceptHoverEvents(True)
+        self.full_title = title.split("\n")[0]
+        self.label = QGraphicsSimpleTextItem(self.full_title[:38] + ("…" if len(self.full_title) > 38 else ""), self)
         f = QFont()
-        f.setPointSize(8)
+        f.setPointSize(9 if r >= 15 else 8 if r >= 11 else 7)
+        f.setBold(r >= 18)
         self.label.setFont(f)
         self.label.setPos(r + 3, -7)
+        self.label.setBrush(QColor("#263238" if r >= 11 else "#78909c"))
+        self.important = r >= 12          # labels of small nodes hide when zoomed out
         self.edges: list[_Edge] = []
+
+    def hoverEnterEvent(self, e):
+        self.setZValue(5)
+        self.label.setVisible(True)
+        self.label.setText(self.full_title[:90])
+        self._pen0 = self.pen()
+        self.setPen(QPen(QColor("#2f6fdb"), 2.5))
+        for ed in self.edges:
+            ed.setPen(QPen(QColor("#2f6fdb"), 1.8))
+            ed.setZValue(4)
+        super().hoverEnterEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        self.setZValue(2)
+        self.label.setText(self.full_title[:38] + ("…" if len(self.full_title) > 38 else ""))
+        self.setPen(self._pen0)
+        self.view._apply_label_visibility()
+        for ed in self.edges:
+            ed.restore_pen()
+            ed.setZValue(0)
+        super().hoverLeaveEvent(e)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:
@@ -57,6 +83,9 @@ class _Node(QGraphicsEllipseItem):
 
 
 class _Edge(QGraphicsPathItem):
+    def restore_pen(self):
+        self.setPen(self._pen0)
+
     def __init__(self, a: _Node, b: _Node, relation: str, auto: bool):
         super().__init__()
         self.a, self.b, self.relation = a, b, relation
@@ -64,6 +93,7 @@ class _Edge(QGraphicsPathItem):
         if auto:
             pen.setStyle(Qt.DashLine)
         self.setPen(pen)
+        self._pen0 = pen
         self.setZValue(1)
         self.setToolTip(f"{a.toolTip()[:40]}  {RELATIONS.get(relation, relation)}  {b.toolTip()[:40]}")
         a.edges.append(self)
@@ -106,7 +136,8 @@ class GraphView(QWidget):
 
         bar = QHBoxLayout()
         self.scope = QComboBox()
-        self.scope.addItems(["Whole library", "Neighbourhood of selected paper"])
+        self.scope.addItems(["Whole library", "Selected paper: direct links", "Selected paper: 2 hops"])
+        self.scope.setToolTip("Select a paper in the table, then restrict the graph to its neighbourhood")
         self.scope.currentIndexChanged.connect(self.rebuild)
         self.ext = QComboBox()
         self.ext.addItem("No external works", 0)
@@ -149,10 +180,20 @@ class GraphView(QWidget):
     def _wheel(self, e):
         f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
         self.view.scale(f, f)
+        self._apply_label_visibility()
+
+    def _apply_label_visibility(self):
+        """Small nodes show their label only when zoomed in enough (keeps big graphs readable)."""
+        z = self.view.transform().m11()
+        n_nodes = sum(1 for it in self.scene.items() if isinstance(it, _Node))
+        show_all = z >= 0.9 or n_nodes <= 40
+        for it in self.scene.items():
+            if isinstance(it, _Node):
+                it.label.setVisible(show_all or it.important or it.pid == self.focus_id)
 
     def set_focus(self, pid: int | None):
         self.focus_id = pid
-        if self.scope.currentIndex() == 1:
+        if self.scope.currentIndex() >= 1:
             self.rebuild()
 
     def rebuild(self, *_):
@@ -162,10 +203,12 @@ class GraphView(QWidget):
         rel = self.rel.currentData()
         if rel:
             links = [l for l in links if l["relation"] == rel]
-        if self.scope.currentIndex() == 1 and self.focus_id in papers:
+        hops = {1: 1, 2: 2}.get(self.scope.currentIndex(), 0)
+        if hops and self.focus_id in papers:
             keep = {self.focus_id}
-            keep |= {l["from_id"] for l in links if l["to_id"] == self.focus_id}
-            keep |= {l["to_id"] for l in links if l["from_id"] == self.focus_id}
+            for _ in range(hops):
+                keep |= {l["from_id"] for l in links if l["to_id"] in keep}
+                keep |= {l["to_id"] for l in links if l["from_id"] in keep}
             papers = {k: v for k, v in papers.items() if k in keep}
             links = [l for l in links if l["from_id"] in keep and l["to_id"] in keep]
         elif self.only_linked.isChecked():
@@ -176,8 +219,10 @@ class GraphView(QWidget):
         ext_works = []
         if ext_min and (not rel or rel == "cites"):
             ext_works = references.cited_works(self.db, min_count=ext_min, only_missing=True)
-            if self.scope.currentIndex() == 1 and self.focus_id in all_papers:
-                ext_works = [w for w in ext_works if self.focus_id in w["citing"]]
+            if hops and self.focus_id in all_papers:
+                ext_works = [w for w in ext_works if any(c in papers for c in w["citing"])]
+                if hops == 1:
+                    ext_works = [w for w in ext_works if self.focus_id in w["citing"]]
         if not papers and ext_works:
             # library papers are unlinked among themselves but cite external works: show the citing ones
             papers = {pid: p for pid, p in all_papers.items() if any(pid in w["citing"] for w in ext_works)}
@@ -218,6 +263,7 @@ class GraphView(QWidget):
                 self.scene.addItem(_Edge(nodes[l["from_id"]], nodes[l["to_id"]], l["relation"], bool(l["auto"])))
         self._force_layout(nodes, links + ext_links)
         self.fit()
+        self._apply_label_visibility()
 
     def _force_layout(self, nodes: dict[int, _Node], links: list[dict], iters: int = 250):
         ids = list(nodes)
@@ -259,3 +305,4 @@ class GraphView(QWidget):
         if self.view.transform().m11() > 1.6:
             self.view.resetTransform()
             self.view.scale(1.6, 1.6)
+        self._apply_label_visibility()

@@ -6,6 +6,7 @@ they match. Accuracy ~80–90 % on ACM/APA/IEEE lists; raw text is kept so the u
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -87,9 +88,95 @@ class Ref:
             return "doi:" + self.doi.lower().rstrip(".")
         k = _title_key(self.title)
         if len(k) >= 12:
-            return "t:" + k[:80]
-        fa = (self.authors.split(";")[0].split(",")[0] if self.authors else "").strip().lower()
-        return f"a:{fa}:{self.year or ''}:{k[:30]}"
+            return "t:" + k[:40]
+        return f"a:{surname(self.authors)}:{self.year or ''}:{k[:30]}"
+
+
+def surname(authors: str) -> str:
+    """Lower-case surname of the first author, whatever the name format."""
+    fa = (authors or "").split(";")[0].strip()
+    if not fa:
+        return ""
+    if "," in fa:
+        fa = fa.split(",")[0]
+    else:
+        parts = fa.split()
+        fa = parts[-1] if parts else fa
+    return re.sub(r"[^a-z]", "", fa.lower())
+
+
+def _same_work(ta: str, tb: str) -> bool:
+    """Two title keys (already stripped) describe the same work."""
+    if not ta or not tb:
+        return False
+    short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    if len(short) >= 15 and long_.startswith(short):
+        return True
+    return len(short) >= 20 and difflib.SequenceMatcher(None, ta[:60], tb[:60]).ratio() >= 0.88
+
+
+def canonicalize(db: Database) -> int:
+    """Merge work_keys that refer to the same work (truncated titles, 'J. Devlin' vs 'Devlin, J.', year off by one)."""
+    ensure(db)
+    rows = db.conn.execute("SELECT work_key, MIN(title) title, MIN(authors) authors, MIN(year) year, MIN(doi) doi, COUNT(*) n "
+                           "FROM refs WHERE work_key != '' GROUP BY work_key").fetchall()
+    works = [dict(r) for r in rows]
+    parent = {w["work_key"]: w["work_key"] for w in works}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_sur: dict[str, list[dict]] = {}
+    for w in works:
+        w["tk"] = _title_key(w["title"] or "")
+        by_sur.setdefault(surname(w["authors"] or ""), []).append(w)
+    for sur, grp in by_sur.items():
+        for i, a in enumerate(grp):
+            for b in grp[i + 1:]:
+                ya, yb = a["year"] or 0, b["year"] or 0
+                if ya and yb and abs(ya - yb) > 1:
+                    continue
+                if a["doi"] and b["doi"] and a["doi"].lower() != b["doi"].lower():
+                    continue
+                if _same_work(a["tk"], b["tk"]):
+                    union(a["work_key"], b["work_key"])
+    # same long title prefix even if the surname was parsed differently
+    by_pref: dict[str, list[dict]] = {}
+    for w in works:
+        if len(w["tk"]) >= 25:
+            by_pref.setdefault(w["tk"][:25], []).append(w)
+    for grp in by_pref.values():
+        for i, a in enumerate(grp):
+            for b in grp[i + 1:]:
+                union(a["work_key"], b["work_key"])
+    groups: dict[str, list[dict]] = {}
+    for w in works:
+        groups.setdefault(find(w["work_key"]), []).append(w)
+    merged = 0
+    for grp in groups.values():
+        if len(grp) < 2:
+            continue
+        # canonical key: DOI if any, else the key of the entry with the longest title
+        doi = next((w["work_key"] for w in grp if w["work_key"].startswith("doi:")), None)
+        canon = doi or max(grp, key=lambda w: (w["n"], len(w["tk"])))["work_key"]
+        for w in grp:
+            if w["work_key"] != canon:
+                db.conn.execute("UPDATE refs SET work_key = ? WHERE work_key = ?", (canon, w["work_key"]))
+                merged += 1
+        # keep matched_id consistent inside the group
+        m = db.conn.execute("SELECT MAX(matched_id) m FROM refs WHERE work_key = ?", (canon,)).fetchone()["m"]
+        if m:
+            db.conn.execute("UPDATE refs SET matched_id = ? WHERE work_key = ? AND matched_id IS NULL", (m, canon))
+    db.conn.commit()
+    return merged
 
 
 def _authors_from(s: str) -> str:
@@ -198,6 +285,7 @@ def extract_all(db: Database, progress=None, only_missing: bool = True) -> int:
         if progress:
             progress(i, len(todo), p.title)
         n += extract_for_paper(db, p.id)
+    canonicalize(db)
     return n
 
 
@@ -208,12 +296,16 @@ def rematch(db: Database) -> int:
     lib_doi = {p.doi.lower(): p.id for p in db.list_papers() if p.doi}
     n = 0
     for r in db.conn.execute("SELECT id, paper_id, title, doi FROM refs WHERE matched_id IS NULL").fetchall():
-        m = lib_doi.get((r["doi"] or "").lower()) or lib.get(_title_key(r["title"]))
+        tk = _title_key(r["title"] or "")
+        m = lib_doi.get((r["doi"] or "").lower()) or lib.get(tk)
+        if not m and len(tk) >= 20:
+            m = next((pid for lk, pid in lib.items() if _same_work(tk, lk)), None)
         if m and m != r["paper_id"]:
             db.conn.execute("UPDATE refs SET matched_id = ? WHERE id = ?", (m, r["id"]))
             db.add_link(r["paper_id"], m, "cites", auto=True)
             n += 1
     db.conn.commit()
+    canonicalize(db)
     return n
 
 
@@ -226,7 +318,7 @@ def refs_of(db: Database, paper_id: int) -> list[dict]:
 def cited_works(db: Database, min_count: int = 1, only_missing: bool = False) -> list[dict]:
     """Distinct cited works across the library with how many library papers cite them."""
     ensure(db)
-    sql = ("SELECT work_key, MIN(title) title, MIN(authors) authors, MIN(year) year, MIN(venue) venue, MIN(doi) doi, "
+    sql = ("SELECT work_key, MAX(title) title, MAX(authors) authors, MAX(year) year, MAX(venue) venue, MAX(doi) doi, "
            "MAX(matched_id) matched_id, COUNT(DISTINCT paper_id) n, GROUP_CONCAT(DISTINCT paper_id) citing "
            "FROM refs WHERE work_key != '' GROUP BY work_key HAVING n >= ? ")
     if only_missing:

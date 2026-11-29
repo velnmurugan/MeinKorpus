@@ -202,6 +202,8 @@ class MainWindow(QMainWindow):
         self.a_detect = act("Detect citations between papers", self._detect_citations)
         self.a_dupes = act("Find duplicates…", self._find_dupes)
         self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
+        self.a_redetect = act("Re-detect title/authors from PDF", self._redetect_meta, tip="Read title, authors, year, DOI again from the PDF's first page (fixes 'inr-019.dvi'-style titles)")
+        self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
         self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
         self.a_exp_bibl = act("Formatted bibliography (HTML / text)…", self._export_bibliography)
@@ -267,6 +269,9 @@ class MainWindow(QMainWindow):
         p.addAction(self.a_detect)
         p.addAction(self.a_refs)
         p.addAction(self.a_dupes)
+        p.addSeparator()
+        p.addAction(self.a_redetect)
+        p.addAction(self.a_fix_titles)
         p.addSeparator()
         p.addAction(self.a_annot_in)
         p.addAction(self.a_annot_out)
@@ -744,6 +749,30 @@ class MainWindow(QMainWindow):
         st = references.stats(self.db)
         self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
         self.right.setCurrentWidget(self.cites)
+
+    def _redetect_meta(self):
+        self.details.flush()
+        sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
+        n = 0
+        for p in sel:
+            if p and library.redetect_metadata(self.db, p.id, force=True):
+                n += 1
+        self._refresh_all(keep_id=sel[0].id if sel else None)
+        self._status(f"Metadata re-detected for {n} paper(s).")
+
+    def _fix_titles(self):
+        self.details.flush()
+        bad = library.papers_with_bad_titles(self.db)
+        if not bad:
+            QMessageBox.information(self, "Titles", "No junk titles found.")
+            return
+        names = "\n".join(f"• {p.title[:70]}" for p in bad[:15]) + ("\n…" if len(bad) > 15 else "")
+        if QMessageBox.question(self, "Fix titles", f"{len(bad)} paper(s) have a file-name-like title:\n\n{names}\n\nRe-detect title and authors from the PDF text?") != QMessageBox.Yes:
+            return
+        n = sum(1 for p in bad if library.redetect_metadata(self.db, p.id, force=False))
+        references.rematch(self.db)
+        self._refresh_all()
+        self._status(f"Re-detected {n} of {len(bad)} titles.")
 
     def _find_dupes(self):
         self.details.flush()

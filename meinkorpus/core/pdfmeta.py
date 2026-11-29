@@ -110,11 +110,22 @@ def _looks_like_title(t: str, path: Path) -> bool:
     low = t.lower()
     if any(b in low for b in _BAD_TITLES):
         return False
-    if low == path.stem.lower() or re.match(r"^[\w\-]+\.(tex|docx?|pdf)$", low):
+    if low == path.stem.lower() or re.search(r"\.(tex|docx?|pdf|dvi|vp|ps|indd|qxd|fm|odt|rtf|pptx?)$", low):
         return False
     if re.fullmatch(r"[\d\W_]+", t):
         return False
+    if " " not in t.strip():                         # 'JLS1303', 'inr-019', 'manuscript_final'
+        return False
+    if re.match(r"^(proceedings|untitled|slide|draft|final|manuscript|paper\s*\d*|arxiv|doi)\b", low):
+        return False
+    if re.match(r"^[a-z]{1,6}[\-_ ]?\d{2,}", low) or re.search(r"\b(template|camera[- ]ready|copyright form)\b", low):
+        return False
     return True
+
+
+def looks_like_title(t: str, path: Path | None = None) -> bool:
+    """Public: does this stored title look like a real title (not PDF metadata junk)?"""
+    return _looks_like_title(t, path or Path("x.pdf"))
 
 
 def _guess_title(lines: list[str]) -> str:

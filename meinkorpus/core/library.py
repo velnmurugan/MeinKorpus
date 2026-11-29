@@ -221,3 +221,31 @@ def to_markdown(p: Paper) -> str:
     if p.notes:
         parts.append("## Notes\n\n" + p.notes)
     return "\n\n".join(parts) + "\n"
+
+
+def redetect_metadata(db: Database, paper_id: int, force: bool = False) -> bool:
+    """Re-run title/author/year/DOI detection from the PDF (first-page text preferred over PDF metadata).
+    With force=False only replaces fields that are empty or look like junk."""
+    p = db.get_paper(paper_id)
+    if not p or not p.file_path or not p.abs_path.exists():
+        return False
+    info = pdfmeta.extract(p.abs_path)
+    fields = {}
+    if info.title and (force or not pdfmeta.looks_like_title(p.title, p.abs_path)) and pdfmeta.looks_like_title(info.title, p.abs_path):
+        fields["title"] = info.title
+    if info.authors and (force or not p.authors):
+        fields["authors"] = info.authors
+    if info.year and (force or not p.year):
+        fields["year"] = info.year
+    if info.doi and not p.doi:
+        fields["doi"] = info.doi
+    if info.abstract and (force or not p.abstract):
+        fields["abstract"] = info.abstract
+    if fields:
+        db.update_paper(paper_id, **fields)
+        db.ensure_bibkeys()
+    return bool(fields)
+
+
+def papers_with_bad_titles(db: Database) -> list:
+    return [p for p in db.list_papers(has_pdf=True) if not pdfmeta.looks_like_title(p.title, p.abs_path)]
