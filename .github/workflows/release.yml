@@ -1,0 +1,38 @@
+name: Build Windows release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pyinstaller
+      - run: pyinstaller meinkorpus.spec --noconfirm
+      - run: Compress-Archive -Path dist/MeinKorpus -DestinationPath MeinKorpus-windows.zip
+        shell: pwsh
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: MeinKorpus-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeinKorpus-windows
+          path: MeinKorpus-windows.zip
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3
+      - run: pip install -e . pytest reportlab
+      - run: QT_QPA_PLATFORM=offscreen python -m pytest tests -q
