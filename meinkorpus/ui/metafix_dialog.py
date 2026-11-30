@@ -12,6 +12,9 @@ from meinkorpus.core import metafix
 from meinkorpus.core.db import Database, Paper
 
 
+_KEEP_ALIVE: list = []      # threads that were still busy when their dialog closed (they finish in the background)
+
+
 class _Worker(QObject):
     found = Signal(int, dict)
     step = Signal(int, int, str)
@@ -117,15 +120,20 @@ class MetaFixDialog(QDialog):
         self.b_start.setEnabled(False)
         self.bar.show()
         self.bar.setRange(0, len(ids))
+        self._release_thread()
         self._thread = QThread(self)
         self._worker = _Worker(self.db.path, ids, client, self.cfg.gen_model, force=False)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.found.connect(self._add)
-        self._worker.step.connect(lambda i, n, t: (self.bar.setValue(i), self.bar.setFormat(f"{i + 1}/{n}  {t}")))
+        self._worker.step.connect(self._on_step)        # a bound method: runs in the GUI thread (a lambda would not)
         self._worker.finished.connect(self._thread.quit)
         self._worker.finished.connect(self._done)
         self._thread.start()
+
+    def _on_step(self, i: int, n: int, title: str):
+        self.bar.setValue(i)
+        self.bar.setFormat(f"{i + 1}/{n}  {title}")
 
     def _add(self, pid: int, changes: dict):
         p = self.db.get_paper(pid)
@@ -147,7 +155,8 @@ class MetaFixDialog(QDialog):
             cb.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             wrong = (field == "title" and metafix.title_problem(p.title)) or (field == "authors" and not metafix.plausible_authors(p.authors)) \
                 or (field == "year" and metafix.year_problem(p.year)) or field == "venue"
-            sure = wrong or field == "year" or (field == "authors" and str(new).startswith(str(old).split(";")[0].strip()[:8] or "\0"))
+            extends = field == "title" and str(new).lower().startswith(str(old).lower().rstrip("*∗ ")) and len(str(old)) > 15
+            sure = wrong or extends or field == "year" or (field == "authors" and str(new).startswith(str(old).split(";")[0].strip()[:8] or "\0"))
             cb.setCheckState(Qt.Checked if sure else Qt.Unchecked)
             cb.setData(Qt.UserRole, (pid, field, old))
             self.table.setItem(r, 0, cb)
@@ -162,6 +171,8 @@ class MetaFixDialog(QDialog):
         self.table.resizeRowsToContents()
 
     def _done(self):
+        if self._thread is not None:
+            self._thread.wait(3000)
         self.bar.hide()
         self.b_start.setEnabled(True)
         n = sum(1 for r in range(self.table.rowCount()) if self.table.item(r, 1))
@@ -187,9 +198,31 @@ class MetaFixDialog(QDialog):
         self.applied = len(per)
         self.accept()
 
-    def reject(self):
-        if self._thread and self._thread.isRunning():
-            self._thread.requestInterruption()
-            self._thread.quit()
-            self._thread.wait(15000)
-        super().reject()
+    def _release_thread(self):
+        """Never destroy a running thread (that crashes the application): let it finish on its own."""
+        th = self._thread
+        if th is None or not th.isRunning():
+            return
+        th.requestInterruption()
+        for sig in (self._worker.found, self._worker.step):
+            try:
+                sig.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self._worker.finished.disconnect(self._done)
+        except Exception:  # noqa: BLE001
+            pass
+        th.setParent(None)
+        pair = (th, self._worker)
+        _KEEP_ALIVE.append(pair)
+        th.finished.connect(lambda: _KEEP_ALIVE.remove(pair) if pair in _KEEP_ALIVE else None)
+        self._thread = None
+
+    def done(self, r):
+        self._release_thread()
+        super().done(r)
+
+    def closeEvent(self, e):
+        self._release_thread()
+        super().closeEvent(e)

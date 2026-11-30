@@ -121,6 +121,8 @@ def plausible_name(name: str) -> bool:
 
 def plausible_authors(authors: str) -> bool:
     parts = split_authors(authors)
+    if any(len(last_name(x)) < 2 for x in parts):
+        return False
     if len(parts) == 1 and re.fullmatch(r"[A-Z][^\W\d_]+(-[A-Z][^\W\d_]+)?", parts[0]) and parts[0].lower() not in NOT_NAMES:
         return True                       # surname only (e.g. taken from a file name)
     return bool(parts) and all(plausible_name(p) for p in parts[:3])
@@ -341,7 +343,7 @@ def validate_ai(d: dict, page_text: str) -> dict:
     key = _strip_accents_key(page_text[:8000])
     out: dict = {}
     t = re.sub(r"\s+", " ", str(d.get("title") or "")).strip()
-    if 8 <= len(t) <= 300 and _in_text(t, key, 0.8) and not title_problem(t):
+    if 8 <= len(t) <= 300 and _in_text(t, key, 0.8) and not title_problem(t) and not re.fullmatch(r"[A-Z\s\-:]+\d*", t):
         out["title"] = t
     auths = d.get("authors") or []
     if isinstance(auths, str):
@@ -389,14 +391,24 @@ def propose(db: "Database", p: "Paper", client=None, model: str = "", force: boo
             "year": None, "venue": ""}
     h_year, strong = year_with_confidence("\n".join(pages[:2]))
     cand["year"] = h_year
+    ai_authors = False
     if client is not None:
         try:
             ai = validate_ai(ai_extract(client, model, page0), page0)
         except Exception:  # noqa: BLE001
             ai = {}
-        for k in ("title", "authors", "venue"):
-            if ai.get(k):
-                cand[k] = ai[k]
+        at = ai.get("title", "")
+        if at:
+            ht = cand["title"]
+            norm = lambda x: re.sub(r"\W+", " ", unicodedata.normalize("NFKC", x)).strip().lower()  # noqa: E731
+            # the model sometimes returns only the first line of a multi-line title: keep the longer heuristic one
+            if not (ht and norm(ht).startswith(norm(at)) and len(ht) > len(at)):
+                cand["title"] = at
+        if ai.get("authors") and all(len(last_name(x)) >= 2 for x in split_authors(ai["authors"])):
+            cand["authors"] = ai["authors"]
+            ai_authors = True
+        if ai.get("venue"):
+            cand["venue"] = ai["venue"]
         if ai.get("year") and not strong:
             cand["year"], strong = ai["year"], True
     changes: dict = {}
@@ -406,8 +418,8 @@ def propose(db: "Database", p: "Paper", client=None, model: str = "", force: boo
     if cand["authors"] and cand["authors"] != p.authors:
         old_n, new_n = len(split_authors(p.authors)), len(split_authors(cand["authors"]))
         same_first = last_name((p.authors or "").split(";")[0]).lower() == last_name(cand["authors"].split(";")[0]).lower()
-        if force or not plausible_authors(p.authors) or (new_n > old_n and (same_first or client is not None)) \
-                or (client is not None and not same_first):
+        if force or not plausible_authors(p.authors) or (new_n > old_n and (same_first or ai_authors)) \
+                or (ai_authors and not same_first):
             changes["authors"] = (p.authors, cand["authors"])
     if "authors" not in changes:
         cleaned = "; ".join(split_authors(p.authors))
