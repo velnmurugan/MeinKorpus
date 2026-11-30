@@ -43,6 +43,7 @@ class BibliographyDialog(QDialog):
         row2.addWidget(QLabel("Locale"))
         self.locale = QComboBox()
         self.locale.addItems(["en-US", "de-DE"])
+        self.locale.setProperty("mk_keep", True)
         row2.addWidget(self.locale)
         row2.addWidget(QLabel("Heading"))
         self.heading = QLineEdit("References")

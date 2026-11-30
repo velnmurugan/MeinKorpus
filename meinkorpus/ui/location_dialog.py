@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QLabel, QMessageBox, QProgressDialog, QPushButton, QVBoxLayout,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core import paths
 
 
@@ -21,7 +22,7 @@ class LocationDialog(QDialog):
         cur = paths.data_dir()
         how = "environment variable MEINKORPUS_HOME" if paths.is_custom_location() and not paths.custom_location() else \
               ("location.txt pointer" if paths.custom_location() else "default")
-        self.info = QLabel(f"<b>Current library:</b> {cur}<br><span style='color:#607d8b'>({how}; database + PDFs + notes images live here)</span>")
+        self.info = QLabel(f"<b>{tr('Current library')}:</b> {cur}<br><span style='color:#607d8b'>({tr(how)}; {tr('database + PDFs + notes images live here')})</span>")
         self.info.setWordWrap(True)
         lay.addWidget(self.info)
         txt = QLabel("To use the same library on two PCs, put it in a folder that is synced (OneDrive, Nextcloud, Dropbox) or on a "

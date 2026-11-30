@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core import library, proceedings, references
 from meinkorpus.core.db import Database, Paper
 
@@ -54,8 +55,8 @@ class SplitDialog(QDialog):
         self.table.setRowCount(0)
         n_keep = sum(1 for p in self.parts if p.keep)
         src = "PDF bookmarks" if any(p.source == "outline" for p in self.parts) else "page heuristics (abstract / e-mails / reference list)"
-        self.info.setText(f"<b>{self.paper.title[:80]}</b> — {self.parts[-1].end + 1 if self.parts else 0} pages, "
-                          f"{n_keep} paper(s) detected via {src}.")
+        self.info.setText(f"<b>{self.paper.title[:80]}</b> — " + tr("{} pages, {} paper(s) detected via {}.").format(
+            self.parts[-1].end + 1 if self.parts else 0, n_keep, tr(src)))
         for p in self.parts:
             r = self.table.rowCount()
             self.table.insertRow(r)

@@ -49,7 +49,7 @@ class Sidebar(QTreeWidget):
             self._leaf(lib, f"{tr('Missing PDF')} ({c['no_pdf']})", "no_pdf", None)
         tc = self.db.task_counts()
         if tc["open"]:
-            lab = f"☐ Tasks ({tc['open']}" + (f", {tc['overdue']} overdue" if tc["overdue"] else "") + ")"
+            lab = f"☐ {tr('Tasks')} ({tc['open']}" + (f", {tc['overdue']} {tr('overdue')}" if tc["overdue"] else "") + ")"
             it = self._leaf(lib, lab, "tasks", None)
             if tc["overdue"]:
                 it.setForeground(0, QColor("#c0392b"))

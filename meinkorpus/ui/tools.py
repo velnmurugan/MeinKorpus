@@ -208,15 +208,15 @@ class FindSourceDialog(_AIToolDialog):
             top.setFont(0, f)
             top.setBackground(0, QColor("#e8f5e9" if sup else ("#fff8e1" if r["candidates"] else "#ffebee")))
             if not r["candidates"]:
-                QTreeWidgetItem(top, ["no supporting passage found in these papers", "", ""]).setForeground(0, QColor("#888"))
+                QTreeWidgetItem(top, [tr("no supporting passage found in these papers"), "", ""]).setForeground(0, QColor("#888"))
             for c in r["candidates"]:
-                it = QTreeWidgetItem(top, [f"{'supports' if c['verdict'] == 'SUPPORTS' else 'partly'}:  “{c['quote']}”" + (f"\n{c['why']}" if c["why"] else ""),
+                it = QTreeWidgetItem(top, [f"{tr('supports') if c['verdict'] == 'SUPPORTS' else tr('partly')}:  “{c['quote']}”" + (f"\n{c['why']}" if c["why"] else ""),
                                            c["label"], str(c["page"])])
                 it.setData(0, Qt.UserRole, c)
                 it.setToolTip(0, c["title"])
             for h in r["refs"]:
-                it = QTreeWidgetItem(top, [f"lead from a reference list:  {h['title']}  — cited by “{h['cited_by'][:70]}”",
-                                           f"{(h['authors'] or '').split(';')[0][:22]} ({h['year'] or 'n.d.'})", "in library" if h["in_library"] else "not owned"])
+                it = QTreeWidgetItem(top, [f"{tr('lead from a reference list')}:  {h['title']}  — {tr('cited by')} “{h['cited_by'][:70]}”",
+                                           f"{(h['authors'] or '').split(';')[0][:22]} ({h['year'] or 'n.d.'})", tr("in library") if h["in_library"] else tr("not owned")])
                 it.setForeground(0, QColor("#607d8b"))
                 if h["matched_id"]:
                     it.setData(0, Qt.UserRole, {"paper_id": h["matched_id"], "page": 1, "bibkey": ""})
@@ -377,7 +377,7 @@ class ClaimMapDialog(_AIToolDialog):
         self.rows = res or []
         self.tree.clear()
         colors = {"SUPPORTS": "#e8f5e9", "CONTRADICTS": "#ffebee", "QUALIFIES": "#fff8e1", "NOT ADDRESSED": "#f5f5f5"}
-        heads = {"SUPPORTS": "Supports", "CONTRADICTS": "Contradicts", "QUALIFIES": "Qualifies / mixed evidence", "NOT ADDRESSED": "Does not address the claim"}
+        heads = {k: tr(v) for k, v in {"SUPPORTS": "Supports", "CONTRADICTS": "Contradicts", "QUALIFIES": "Qualifies / mixed evidence", "NOT ADDRESSED": "Does not address the claim"}.items()}
         for st in ("SUPPORTS", "CONTRADICTS", "QUALIFIES", "NOT ADDRESSED"):
             grp = [r for r in self.rows if r["stance"] == st]
             if not grp:

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from meinkorpus.core import review
+from meinkorpus.core.i18n import tr
 from meinkorpus.core.db import Database
 
 STAGE_COLORS = {"identified": "#eceff1", "screened": "#e3f2fd", "fulltext": "#e8eaf6", "included": "#e8f5e9", "excluded": "#ffebee"}
@@ -90,8 +91,8 @@ class ReviewPane(QWidget):
             return
         name = self.db.list_info(list_id)["name"]
         if not has:
-            self.header.setText(f"<b>{name}</b> is a normal collection. As a review project it gets screening stages, "
-                                "exclusion reasons, a search log, extraction fields, quality appraisal and a PRISMA diagram.")
+            self.header.setText(f"<b>{name}</b> " + tr("is a normal collection. As a review project it gets screening stages, "
+                                "exclusion reasons, a search log, extraction fields, quality appraisal and a PRISMA diagram."))
             return
         review.sync_papers(self.db, self.proj["id"])
         self.reload()
@@ -112,9 +113,9 @@ class ReviewPane(QWidget):
         self.proj = review.project_for_list(self.db, self.list_id)
         f = review.flow(self.db, self.proj["id"])
         name = self.db.list_info(self.list_id)["name"]
-        self.header.setText(f"<b>Review: {name}</b> — {self.proj['question'][:100] or 'no question set'}<br>"
-                            f"<span style='color:#607d8b'>{f.screened} records · {f.excluded_ta} excluded at title/abstract · "
-                            f"{f.fulltext} full text · {f.included} included</span>")
+        self.header.setText(f"<b>Review: {name}</b> — {self.proj['question'][:100] or tr('no question set')}<br>"
+                            "<span style='color:#607d8b'>" + tr("{} records · {} excluded at title/abstract · {} full text · {} included").format(
+                                f.screened, f.excluded_ta, f.fulltext, f.included) + "</span>")
         i = self.tabs.currentIndex()
         (self._reload_screening, self._reload_setup, self._reload_searches, self._reload_extraction,
          self._reload_appraisal, self._reload_prisma, self._reload_second)[i]()
@@ -212,7 +213,7 @@ class ReviewPane(QWidget):
                     break
             self.screen_list.setCurrentRow(idx)
         else:
-            self.record.setHtml("<p style='color:#888'>Nothing in this stage.</p>")
+            self.record.setHtml(f"<p style='color:#888'>{tr('Nothing in this stage.')}</p>")
 
     def _current_pid(self) -> int | None:
         it = self.screen_list.currentItem()
@@ -228,18 +229,18 @@ class ReviewPane(QWidget):
         if not p:
             return
         r = next((x for x in review.rows(self.db, self.proj["id"]) if x["paper_id"] == p.id), None)
-        crit = "".join(f"<li>{c}</li>" for c in self.proj["inclusion"]) or "<li style='color:#888'>no inclusion criteria yet (Criteria & fields)</li>"
+        crit = "".join(f"<li>{c}</li>" for c in self.proj["inclusion"]) or f"<li style='color:#888'>{tr('no inclusion criteria yet (Criteria & fields)')}</li>"
         ai = ""
         if r and r["ai_verdict"]:
             col = {"include": "#2e7d32", "exclude": "#c62828", "unsure": "#ef6c00"}[r["ai_verdict"]]
-            ai = f"<p><b style='color:{col}'>✨ AI suggestion: {r['ai_verdict']}</b> — {r['ai_reason']} <span style='color:#888'>(suggestion only)</span></p>"
+            ai = f"<p><b style='color:{col}'>✨ {tr('AI suggestion')}: {tr(r['ai_verdict'])}</b> — {r['ai_reason']} <span style='color:#888'>({tr('suggestion only')})</span></p>"
         dec = ""
         if r and r["decided_at"]:
-            dec = f"<p style='color:#607d8b'>Decision: {review.STAGE_LABELS[r['stage']]}" + (f" — {r['reason']}" if r["reason"] else "") + f" ({r['decided_at'][:16].replace('T', ' ')})" + (f"<br>Note: {r['note']}" if r["note"] else "") + "</p>"
+            dec = f"<p style='color:#607d8b'>{tr('Decision')}: {tr(review.STAGE_LABELS[r['stage']])}" + (f" — {r['reason']}" if r["reason"] else "") + f" ({r['decided_at'][:16].replace('T', ' ')})" + (f"<br>{tr('Note')}: {r['note']}" if r["note"] else "") + "</p>"
         self.record.setHtml(
             f"<h3 style='margin:0'>{p.title}</h3><p style='color:#607d8b'>{p.authors} · {p.year or 'n.d.'} · {p.venue}</p>"
             f"{ai}{dec}<p>{(p.abstract or '<i>no abstract — open the PDF (O)</i>')}</p>"
-            f"<p style='color:#607d8b'><b>Inclusion criteria</b></p><ul>{crit}</ul>")
+            f"<p style='color:#607d8b'><b>{tr('Inclusion criteria')}</b></p><ul>{crit}</ul>")
 
     def _decide(self, include: bool):
         if not self.proj:
@@ -263,9 +264,9 @@ class ReviewPane(QWidget):
     def reload_header_only(self):
         f = review.flow(self.db, self.proj["id"])
         name = self.db.list_info(self.list_id)["name"]
-        self.header.setText(f"<b>Review: {name}</b> — {self.proj['question'][:100] or 'no question set'}<br>"
-                            f"<span style='color:#607d8b'>{f.screened} records · {f.excluded_ta} excluded at title/abstract · "
-                            f"{f.fulltext} full text · {f.included} included</span>")
+        self.header.setText(f"<b>Review: {name}</b> — {self.proj['question'][:100] or tr('no question set')}<br>"
+                            "<span style='color:#607d8b'>" + tr("{} records · {} excluded at title/abstract · {} full text · {} included").format(
+                                f.screened, f.excluded_ta, f.fulltext, f.included) + "</span>")
 
     def _reset(self):
         for pid in self._selected_pids():
@@ -570,10 +571,10 @@ class ReviewPane(QWidget):
 
     def _reload_prisma(self):
         f = review.flow(self.db, self.proj["id"])
-        rows_ = "".join(f"<tr><td style='padding:2px 12px 2px 0'>{k}</td><td align='right'><b>{v}</b></td></tr>" for k, v in review.flow_table(f))
-        self.prisma_view.setHtml(f"<h3>PRISMA flow</h3><table>{rows_}</table>"
-                                 "<p style='color:#607d8b'>Numbers come from the search log (identified, duplicates) and the screening decisions. "
-                                 "'Records screened' = records in this collection. Export the diagram as SVG (opens in Word/LibreOffice/Inkscape).</p>")
+        rows_ = "".join(f"<tr><td style='padding:2px 12px 2px 0'>{tr(k)}</td><td align='right'><b>{v}</b></td></tr>" for k, v in review.flow_table(f))
+        self.prisma_view.setHtml(f"<h3>{tr('PRISMA flow')}</h3><table>{rows_}</table>"
+                                 "<p style='color:#607d8b'>" + tr("Numbers come from the search log (identified, duplicates) and the screening decisions. "
+                                 "'Records screened' = records in this collection. Export the diagram as SVG (opens in Word/LibreOffice/Inkscape).") + "</p>")
 
     def _export_svg(self):
         fn, _ = QFileDialog.getSaveFileName(self, "PRISMA diagram", "prisma_flow.svg", "SVG (*.svg)")
@@ -584,7 +585,7 @@ class ReviewPane(QWidget):
 
     def _copy_methods(self):
         QApplication.clipboard().setText(review.methods_text(self.db, self.proj["id"], self.proj))
-        self.prisma_view.append("<p style='color:#2e7d32'>Methods text copied to clipboard.</p>")
+        self.prisma_view.append(f"<p style='color:#2e7d32'>{tr('Methods text copied to clipboard.')}</p>")
 
     # ================================================================ second reviewer
     def _build_second(self) -> QWidget:
@@ -612,15 +613,15 @@ class ReviewPane(QWidget):
     def _reload_second(self):
         a = review.agreement(self.db, self.proj["id"])
         if not a["n"]:
-            self.second_view.setHtml("<p style='color:#888'>No second-reviewer decisions imported yet.</p>")
+            self.second_view.setHtml(f"<p style='color:#888'>{tr('No second-reviewer decisions imported yet.')}</p>")
             return
         k = a["kappa"]
         qual = "almost perfect" if k >= 0.81 else "substantial" if k >= 0.61 else "moderate" if k >= 0.41 else "fair" if k >= 0.21 else "slight/poor"
-        html = f"<h3>Agreement</h3><p>{a['agree']} of {a['n']} decisions agree · Cohen's κ = <b>{k}</b> ({qual})</p>"
+        html = f"<h3>{tr('Agreement')}</h3><p>" + tr("{} of {} decisions agree").format(a['agree'], a['n']) + f" · Cohen's κ = <b>{k}</b> ({tr(qual)})</p>"
         if a["conflicts"]:
-            html += "<h4>Conflicts to resolve</h4><ul>" + "".join(
-                f"<li>{r['title'][:90]} — you: <b>{'exclude' if r['stage'] == 'excluded' else 'include'}</b>"
-                + (f" ({r['reason']})" if r['reason'] else "") + f", colleague: <b>{r['second']}</b>"
+            html += f"<h4>{tr('Conflicts to resolve')}</h4><ul>" + "".join(
+                f"<li>{r['title'][:90]} — {tr('you')}: <b>{tr('exclude' if r['stage'] == 'excluded' else 'include')}</b>"
+                + (f" ({r['reason']})" if r['reason'] else "") + f", {tr('colleague')}: <b>{tr(r['second'])}</b>"
                 + (f" ({r['second_reason']})" if r['second_reason'] else "") + "</li>" for r in a["conflicts"]) + "</ul>"
         self.second_view.setHtml(html)
 

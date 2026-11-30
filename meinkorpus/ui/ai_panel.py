@@ -410,7 +410,7 @@ class AIPanel(QWidget):
             a.setEnabled(False)
             return
         for c in rows:
-            a = m.addAction(f"{c['updated_at'][:16].replace('T', ' ')} · {c['title'][:60] or '(empty)'} · {c['n'] // 2} turns")
+            a = m.addAction(f"{c['updated_at'][:16].replace('T', ' ')} · {c['title'][:60] or tr('(empty)')} · {c['n'] // 2} {tr('turns')}")
             a.triggered.connect(lambda _, cid=c["id"]: self._load_chat(cid))
         if others:
             sub = m.addMenu("Other scopes")

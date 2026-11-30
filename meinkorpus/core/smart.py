@@ -70,30 +70,31 @@ def clean(rules: dict) -> dict:
 
 
 def describe(rules: dict) -> str:
+    from meinkorpus.core.i18n import tr
     parts = []
     if rules.get("query"):
-        parts.append(("text contains " if rules.get("fulltext") else "title/abstract/notes contain ") + repr(rules["query"]))
+        parts.append(tr("text contains" if rules.get("fulltext") else "title/abstract/notes contain") + " " + repr(rules["query"]))
     if rules.get("status"):
-        parts.append(f"status = {rules['status']}")
+        parts.append(f"Status = {rules['status']}")
     if rules.get("tags_all"):
-        parts.append("tags: all of " + ", ".join(rules["tags_all"]))
+        parts.append(tr("tags: all of") + " " + ", ".join(rules["tags_all"]))
     if rules.get("tags_any"):
-        parts.append("tags: any of " + ", ".join(rules["tags_any"]))
+        parts.append(tr("tags: any of") + " " + ", ".join(rules["tags_any"]))
     if rules.get("tags_none"):
-        parts.append("without tags " + ", ".join(rules["tags_none"]))
+        parts.append(tr("without tags") + " " + ", ".join(rules["tags_none"]))
     if rules.get("year_from") or rules.get("year_to"):
-        parts.append(f"year {rules.get('year_from') or '…'}–{rules.get('year_to') or '…'}")
+        parts.append(f"{tr('year')} {rules.get('year_from') or '…'}–{rules.get('year_to') or '…'}")
     if rules.get("has_pdf") is not None and "has_pdf" in rules:
-        parts.append("with PDF" if rules["has_pdf"] else "without PDF")
+        parts.append(tr("with PDF") if rules["has_pdf"] else tr("without PDF"))
     if rules.get("min_rating"):
-        parts.append(f"rating ≥ {rules['min_rating']}")
+        parts.append(f"{tr('rating')} ≥ {rules['min_rating']}")
     if rules.get("min_depth"):
-        parts.append(f"reading depth ≥ {rules['min_depth']}")
+        parts.append(f"{tr('reading depth')} ≥ {rules['min_depth']}")
     if rules.get("list_id"):
-        parts.append(f"in collection #{rules['list_id']}")
+        parts.append(f"{tr('in collection')} #{rules['list_id']}")
     if rules.get("added_days"):
-        parts.append(f"added in the last {rules['added_days']} days")
-    return "; ".join(parts) or "all papers"
+        parts.append(tr("added in the last {} days").format(rules["added_days"]))
+    return "; ".join(parts) or tr("all papers")
 
 
 def evaluate(db: Database, rules: dict) -> list[Paper]:

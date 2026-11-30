@@ -76,7 +76,7 @@ class CollectionPane(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 4, 0, 0)
-        hint = QLabel("All highlights and sticky notes from papers in this collection. Click → inserts the quote with citation and page into the synthesis. Filter by text.")
+        hint = QLabel("All highlights and sticky notes from papers in this collection. Double-click inserts the quote with citation and page into the synthesis. Filter by text.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -95,7 +95,7 @@ class CollectionPane(QWidget):
         self.evidence.setHeaderLabels(["Quote / note", "p."])
         self.evidence.setColumnWidth(0, 520)
         self.evidence.setWordWrap(True)
-        self.evidence.itemClicked.connect(self._insert_evidence)
+        self.evidence.itemDoubleClicked.connect(self._insert_evidence)
         self.evidence.setContextMenuPolicy(Qt.CustomContextMenu)
         self.evidence.customContextMenuRequested.connect(self._evidence_menu)
         lay.addWidget(self.evidence, 1)
@@ -152,7 +152,7 @@ class CollectionPane(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 4, 0, 0)
         hint = QLabel("Concept / definition highlights (facet 3) across the collection — compare how different authors define a term. "
-                      "Click → insert as quote. Use the comment on a highlight for the term itself.")
+                      "Double-click → insert as quote. Use the comment on a highlight for the term itself.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -161,7 +161,7 @@ class CollectionPane(QWidget):
         self.glossary.setColumnWidth(0, 480)
         self.glossary.setColumnWidth(1, 220)
         self.glossary.setWordWrap(True)
-        self.glossary.itemClicked.connect(self._insert_evidence)
+        self.glossary.itemDoubleClicked.connect(self._insert_evidence)
         lay.addWidget(self.glossary, 1)
         return w
 
@@ -170,7 +170,7 @@ class CollectionPane(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 4, 0, 0)
         hint = QLabel("Critique / question highlights (facet 4) across the collection — the raw material for the 'gap' section. "
-                      "Click → insert into synthesis.")
+                      "Double-click → insert into synthesis.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -179,7 +179,7 @@ class CollectionPane(QWidget):
         self.openq.setColumnWidth(0, 480)
         self.openq.setColumnWidth(1, 220)
         self.openq.setWordWrap(True)
-        self.openq.itemClicked.connect(self._insert_evidence)
+        self.openq.itemDoubleClicked.connect(self._insert_evidence)
         lay.addWidget(self.openq, 1)
         btn = QPushButton("Insert all as 'Gap' bullet list")
         btn.clicked.connect(self._insert_gap_list)
@@ -265,6 +265,20 @@ class CollectionPane(QWidget):
             self._fill_memos()
 
     # ----------------------------------------------------------------- load
+    def refresh_highlights(self) -> None:
+        """Evidence, glossary and open questions follow the highlights made in the reader."""
+        if self.list_id is None or not self.isVisible():
+            self._stale = True
+            return
+        self._stale = False
+        self._fill_evidence()
+        self._fill_facet_trees()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if getattr(self, "_stale", False):
+            self.refresh_highlights()
+
     def load(self, list_id: int | None) -> None:
         self.flush()
         self.list_id = list_id
@@ -334,7 +348,7 @@ class CollectionPane(QWidget):
             it = QTreeWidgetItem(g, [("✎ " if h["kind"] == "note" else "") + facet_tag + h["text"][:300] + src + (f"\n— {h['comment']}" if h["comment"] else ""), str(h["page"] + 1)])
             it.setData(0, Qt.UserRole, h)
             it.setBackground(0, QColor(h["color"]).lighter(118))
-            it.setToolTip(0, "Click to insert as quote into the synthesis")
+            it.setToolTip(0, "Double-click to insert as quote into the synthesis")
         self.evidence.expandAll()
 
     def _insert_evidence(self, it: QTreeWidgetItem, _col):

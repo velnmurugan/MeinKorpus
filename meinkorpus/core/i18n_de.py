@@ -80,20 +80,20 @@ DE_MORE = {
     "search title / author / year / key …   (Enter = copy & paste, Esc = close)": "Titel / Autor / Jahr / Schlüssel suchen …   (Enter = kopieren & einfügen, Esc = schließen)",
     # ------------------------------------------------------------------ collection pane
     "Add memo": "Memo hinzufügen",
-    "All highlights and sticky notes from papers in this collection. Click → inserts the quote with citation and page into the synthesis. Filter by text.":
-        "Alle Markierungen und Haftnotizen aus den Papern dieser Sammlung. Klick → fügt das Zitat mit Quelle und Seite in die Synthese ein. Nach Text filterbar.",
+    "All highlights and sticky notes from papers in this collection. Double-click inserts the quote with citation and page into the synthesis. Filter by text.":
+        "Alle Markierungen und Haftnotizen aus den Papern dieser Sammlung. Doppelklick fügt das Zitat mit Quelle und Seite in die Synthese ein. Nach Text filterbar.",
     "Attach papers to claim": "Paper der Aussage zuordnen", "Attach papers…": "Paper zuordnen…", "Attach to claim": "Der Aussage zuordnen",
     "Change stance": "Haltung ändern", "Cite paper": "Paper zitieren", "Cite paper…": "Paper zitieren…",
     "Claim (one sentence you intend to argue):": "Aussage (ein Satz, den du vertreten willst):",
     "Claim / evidence": "Aussage / Beleg", "Claim note": "Notiz zur Aussage", "Claim:": "Aussage:",
     "Claims you want to make in this chapter and the papers that support or contradict them, each with a warrant (why the evidence bears on the claim). Right-click a claim to attach papers. Exported as an argument table.":
         "Aussagen, die du in diesem Kapitel treffen willst, und die Paper, die sie stützen oder ihnen widersprechen, jeweils mit Begründung (warum der Beleg die Aussage trägt). Rechtsklick auf eine Aussage, um Paper zuzuordnen. Export als Argumenttabelle.",
-    "Click to insert as quote into the synthesis": "Klick fügt es als Zitat in die Synthese ein",
-    "Concept / definition highlights (facet 3) across the collection — compare how different authors define a term. Click → insert as quote. Use the comment on a highlight for the term itself.":
-        "Konzept-/Definitionsmarkierungen (Facette 3) der ganzen Sammlung — vergleiche, wie verschiedene Autor:innen einen Begriff definieren. Klick → als Zitat einfügen. Den Begriff selbst in den Kommentar der Markierung schreiben.",
+    "Double-click to insert as quote into the synthesis": "Doppelklick fügt es als Zitat in die Synthese ein",
+    "Concept / definition highlights (facet 3) across the collection — compare how different authors define a term. Double-click → insert as quote. Use the comment on a highlight for the term itself.":
+        "Konzept-/Definitionsmarkierungen (Facette 3) der ganzen Sammlung — vergleiche, wie verschiedene Autor:innen einen Begriff definieren. Doppelklick → als Zitat einfügen. Den Begriff selbst in den Kommentar der Markierung schreiben.",
     "Critique / open question": "Kritik / offene Frage",
-    "Critique / question highlights (facet 4) across the collection — the raw material for the 'gap' section. Click → insert into synthesis.":
-        "Kritik-/Fragemarkierungen (Facette 4) der ganzen Sammlung — das Rohmaterial für den Abschnitt „Forschungslücke“. Klick → in die Synthese einfügen.",
+    "Critique / question highlights (facet 4) across the collection — the raw material for the 'gap' section. Double-click → insert into synthesis.":
+        "Kritik-/Fragemarkierungen (Facette 4) der ganzen Sammlung — das Rohmaterial für den Abschnitt „Forschungslücke“. Doppelklick → in die Synthese einfügen.",
     "Delete claim": "Aussage löschen", "Detach": "Zuordnung lösen", "Edit claim": "Aussage bearbeiten", "Edit claim…": "Aussage bearbeiten…",
     "Edit memo": "Memo bearbeiten", "Edit note…": "Notiz bearbeiten…", "Edit…": "Bearbeiten…",
     "Group by facet": "Nach Facette gruppieren", "Group by paper": "Nach Paper gruppieren",
@@ -459,6 +459,32 @@ DE_MORE = {
     "Insert your '{}' highlights as a draft": "Deine Markierungen „{}“ als Entwurf einfügen",
     "Evidence": "Belege", "Synthesis": "Synthese", "Claims": "Aussagen", "Matrix": "Matrix", "Concepts": "Konzepte", "Gaps": "Lücken", "Memos": "Memos",
     "supports": "stützt", "mixed": "gemischt",
+    "is a normal collection. As a review project it gets screening stages, exclusion reasons, a search log, extraction fields, quality appraisal and a PRISMA diagram.":
+        "ist eine normale Sammlung. Als Review-Projekt bekommt sie Screening-Stufen, Ausschlussgründe, ein Suchprotokoll, Extraktionsfelder, Qualitätsbewertung und ein PRISMA-Diagramm.",
+    "no question set": "keine Frage festgelegt", "{} records · {} excluded at title/abstract · {} full text · {} included": "{} Einträge · {} bei Titel/Abstract ausgeschlossen · {} Volltext · {} eingeschlossen",
+    "Nothing in this stage.": "Nichts in dieser Stufe.", "no inclusion criteria yet (Criteria & fields)": "noch keine Einschlusskriterien (Kriterien & Felder)",
+    "AI suggestion": "KI-Vorschlag", "suggestion only": "nur Vorschlag", "Decision": "Entscheidung", "include": "einschließen", "exclude": "ausschließen", "unsure": "unsicher",
+    "Identified": "Identifiziert", "Title/abstract OK": "Titel/Abstract OK", "All": "Alle", "PRISMA flow": "PRISMA-Fluss",
+    "Numbers come from the search log (identified, duplicates) and the screening decisions. 'Records screened' = records in this collection. Export the diagram as SVG (opens in Word/LibreOffice/Inkscape).":
+        "Die Zahlen stammen aus dem Suchprotokoll (identifiziert, Duplikate) und den Screening-Entscheidungen. „Geprüfte Einträge“ = Einträge dieser Sammlung. Diagramm als SVG exportieren (öffnet in Word/LibreOffice/Inkscape).",
+    "Records identified from databases": "Aus Datenbanken identifizierte Einträge", "Records identified from other sources": "Aus anderen Quellen identifizierte Einträge",
+    "Duplicates removed": "Entfernte Duplikate", "Records screened (title/abstract)": "Geprüfte Einträge (Titel/Abstract)",
+    "Records excluded at title/abstract": "Bei Titel/Abstract ausgeschlossen", "Reports assessed for eligibility (full text)": "Auf Eignung geprüfte Volltexte",
+    "Reports excluded at full text": "Im Volltext ausgeschlossen", "Studies included in review": "In das Review eingeschlossene Studien",
+    "Methods text copied to clipboard.": "Methodentext in die Zwischenablage kopiert.", "No second-reviewer decisions imported yet.": "Noch keine Entscheidungen der Zweitprüfung importiert.",
+    "Agreement": "Übereinstimmung", "{} of {} decisions agree": "{} von {} Entscheidungen stimmen überein", "Conflicts to resolve": "Zu klärende Konflikte",
+    "you": "du", "colleague": "Kolleg:in", "substantial": "beträchtlich", "moderate": "mittel", "fair": "ausreichend", "slight/poor": "gering",
+    "Tasks": "Aufgaben", "overdue": "überfällig", "turns": "Wechsel", "(empty)": "(leer)", "lead from a reference list": "Hinweis aus einem Literaturverzeichnis", "partly": "teilweise",
+    "{} · {} · {} turns": "{} · {} · {} Wechsel", "Apply from {}?": "Aus {} übernehmen?", "heuristic (score {})": "Heuristik (Wert {})",
+    "Current library": "Aktuelle Bibliothek", "database + PDFs + notes images live here": "hier liegen Datenbank, PDFs und Notizbilder", "default": "Standard",
+    "<b>{} paper(s)</b>, {} with details that look wrong (file-name titles, authors that are not names, impossible years). The first page of each PDF is read again; nothing changes until you press Apply. Proposed values can be edited in the table.":
+        "<b>{} Paper</b>, {} mit Angaben, die falsch aussehen (Dateinamen als Titel, Autoren, die keine Namen sind, unmögliche Jahre). Die erste Seite jedes PDFs wird erneut gelesen; nichts ändert sich, bevor du Übernehmen drückst. Vorschläge können in der Tabelle bearbeitet werden.",
+    "Offline paper library — PDFs, tags, collections, notes, highlights, review matrix, citation graph.": "Offline-Paperbibliothek — PDFs, Schlagwörter, Sammlungen, Notizen, Markierungen, Review-Matrix, Zitationsgraph.",
+    "No network access. Data folder:": "Kein Netzwerkzugriff. Datenordner:", "all papers": "alle Paper",
+    "text contains": "Text enthält", "title/abstract/notes contain": "Titel/Abstract/Notizen enthalten", "tags: all of": "Schlagwörter: alle von",
+    "tags: any of": "Schlagwörter: eines von", "without tags": "ohne Schlagwörter", "year": "Jahr", "without PDF": "ohne PDF", "rating": "Bewertung",
+    "reading depth": "Lesetiefe", "in collection": "in Sammlung", "added in the last {} days": "hinzugefügt in den letzten {} Tagen",
+    "{} pages, {} paper(s) detected via {}.": "{} Seiten, {} Paper erkannt über {}.",
     "↓ from highlights": "↓ aus Markierungen", "scope": "Bereich",
     "Retrieval practice beats rereading. Write questions whose answers you should be able to give about this paper (or make them from highlights in the reader). Due questions appear under 'Review due' in the sidebar.":
         "Abrufen schlägt Wiederlesen. Schreibe Fragen, deren Antworten du zu diesem Paper geben können solltest (oder erstelle sie im Leser aus Markierungen). Fällige Fragen erscheinen links unter „Wiederholung fällig“.",

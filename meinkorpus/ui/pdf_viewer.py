@@ -78,6 +78,7 @@ def detect_headings(pages: list[str]) -> list[tuple[int, str, int]]:
 class PdfViewer(QWidget):
     page_changed = Signal(int)
     notes_changed = Signal(int, str)     # paper id, notes text (for syncing the Details pane)
+    highlights_changed = Signal()        # a highlight / note / text box was added, edited or removed
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
@@ -506,6 +507,7 @@ class PdfViewer(QWidget):
 
     def reload_highlights(self) -> None:
         self.hl_list.clear()
+        self.highlights_changed.emit()
         if not self.paper:
             self.view.set_annots([])
             return

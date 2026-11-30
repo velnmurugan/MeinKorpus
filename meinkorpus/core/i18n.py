@@ -311,7 +311,7 @@ def translate_widget(root) -> None:
             if isinstance(w, QComboBox):
                 if not w.isEditable():      # only the shown text changes; items that carry data keep it
                     for i in range(w.count()):
-                        if w.itemData(i) is not None or w.property("mk_translate"):
+                        if not w.property("mk_keep"):
                             t = w.itemText(i)
                             if tr(t) != t:
                                 w.setItemText(i, tr(t))
@@ -340,6 +340,15 @@ def install(app) -> None:
                     translate_widget(obj)
             return False
     _patch()
+    try:                                   # Qt's own buttons (Yes / No / Cancel, context menus of text fields)
+        from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+        QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany))
+        qt_tr = QTranslator(app)
+        if qt_tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(qt_tr)
+            app._mk_qt_tr = qt_tr
+    except Exception:  # noqa: BLE001
+        pass
     f = _Filter(app)
     app.installEventFilter(f)
     app._mk_i18n_filter = f

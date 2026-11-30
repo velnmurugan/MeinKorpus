@@ -26,6 +26,10 @@ you own. The optional AI features run a local model on your own GPU through Olla
 | Weekly digest | Reading sessions, new highlights, dated notes, open tasks of the last N days as Markdown / Word (no AI). |
 | Compare two papers | Two PDFs side by side with metadata and key points; differing rows tinted. |
 
+**Details → Summary: ✨ Summarise with AI** appends a structured summary with page references to the summary field as a marked draft.
+
+**Collection → Evidence / Glossary / Open questions:** a double-click inserts the entry into the synthesis (a single click only selects); the lists update as soon as you highlight in the reader.
+
 **Details → Info: ✨ Fill with AI** fills or corrects title, authors, year and abstract of this one paper from its first page; changed fields are tinted violet; *Undo AI fill* restores the previous values.
 
 **Text box (T) in read mode.** Click on the page and type; the text is drawn on the page, listed under Highlights, and written into the PDF as a FreeText annotation by *Export PDF with annotations*. Double-click to edit.

@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
         self.cites.extract_requested.connect(self._extract_references)
         self.graph.work_activated.connect(lambda key: (references.promote(self.db, key), self._refresh_all(), self.graph.rebuild()))
         self.viewer.notes_changed.connect(self.details.set_notes_external)
+        self.viewer.highlights_changed.connect(self.collection.refresh_highlights)
         self.details.paper_saved.connect(lambda pid: self.viewer.set_notes_external(self.db.get_paper(pid).notes) if self.viewer.paper and self.viewer.paper.id == pid else None)
         self.graph.paper_selected.connect(lambda pid: self.table.select_paper(pid))
         self.graph.paper_activated.connect(self._jump_to)
@@ -356,7 +357,7 @@ class MainWindow(QMainWindow):
         from meinkorpus.core import i18n as _i18n
         lang_menu = v.addMenu("Language")
         for code, label in _i18n.LANGS.items():
-            la = QAction(label + ("  — AI answers and interface in German" if code == "de" else "  — AI answers and interface in English"), self, checkable=True)
+            la = QAction(label + _i18n_tr("  — AI answers and interface in German" if code == "de" else "  — AI answers and interface in English"), self, checkable=True)
             la.setChecked(_i18n.language() == code)
             la.triggered.connect(lambda _=False, c=code: self._set_language(c))
             lang_menu.addAction(la)
@@ -1455,8 +1456,8 @@ class MainWindow(QMainWindow):
 
     def _about(self):
         QMessageBox.about(self, f"{_i18n_tr('About')} {APP_NAME}",
-                          f"<b>{APP_NAME}</b> {__version__}<br>Offline paper library — PDFs, tags, collections, notes, highlights, "
-                          f"review matrix, citation graph.<br>No network access. Data folder:<br><code>{paths.data_dir()}</code>")
+                          f"<b>{APP_NAME}</b> {__version__}<br>" + _i18n_tr("Offline paper library — PDFs, tags, collections, notes, highlights, review matrix, citation graph.")
+                          + "<br>" + _i18n_tr("No network access. Data folder:") + f"<br><code>{paths.data_dir()}</code>")
 
     def _status(self, msg: str):
         self.statusBar().showMessage(msg, 10000)

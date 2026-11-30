@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -65,6 +65,7 @@ class DetailPane(QWidget):
         self.year.setSpecialValueText("—")
         self.entry_type = QComboBox()
         self.entry_type.addItems(ENTRY_TYPES)
+        self.entry_type.setProperty("mk_keep", True)
         self.venue = QLineEdit()
         self.venue.setPlaceholderText("journal / conference / publisher")
         self.doi = QLineEdit()

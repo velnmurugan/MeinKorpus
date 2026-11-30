@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core import metafix
 from meinkorpus.core.db import Database, Paper
 
@@ -55,9 +56,9 @@ class MetaFixDialog(QDialog):
         self.resize(1100, 640)
         lay = QVBoxLayout(self)
         n_bad = sum(1 for p in papers if metafix.problems(p))
-        info = QLabel(f"<b>{len(papers)} paper(s)</b>, {n_bad} with details that look wrong (file-name titles, authors that are not "
-                      "names, impossible years). The first page of each PDF is read again; nothing changes until you press Apply. "
-                      "Proposed values can be edited in the table.")
+        info = QLabel(tr("<b>{} paper(s)</b>, {} with details that look wrong (file-name titles, authors that are not "
+                         "names, impossible years). The first page of each PDF is read again; nothing changes until you press Apply. "
+                         "Proposed values can be edited in the table.").format(len(papers), n_bad))
         info.setWordWrap(True)
         lay.addWidget(info)
         row = QHBoxLayout()
