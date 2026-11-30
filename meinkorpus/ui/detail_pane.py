@@ -39,7 +39,7 @@ class DetailPane(QWidget):
         self.tabs.addTab(self._build_info(), "Info")
         self.tabs.addTab(self._build_text("summary"), "Summary")
         self.tabs.addTab(self._build_rich_notes(), "Notes")
-        self.tabs.addTab(self._build_review(), "Review")
+        self.tabs.addTab(self._build_review(), "Key points")
         self.tabs.addTab(self._build_related(), "Related")
         self._selftest_tab = self._build_selftest()
         self.tabs.addTab(self._selftest_tab, "Self-test")

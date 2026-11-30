@@ -28,7 +28,7 @@ CONTENT = [
     ("notes", "Notes", True),
     ("highlights", "Highlights (with page and facet)", True),
     ("comments", "Sticky notes and comments on highlights", True),
-    ("review", "Review fields (research question, method, findings …)", False),
+    ("review", "Key points (research question, method, findings …)", False),
     ("tasks", "Tasks", False),
     ("related", "Related papers (links)", False),
 ]
@@ -111,7 +111,7 @@ def build_records(db: Database, papers: list[Paper], content: set[str], style: s
         if "review" in content:
             fields = [(k, v) for k, v in db.fields_of(p.id).items() if v and v.strip()]
             if fields:
-                sec.append(("Review", "kv", fields))
+                sec.append(("Key points", "kv", fields))
         if "tasks" in content:
             tasks = [("☑ " if t["done"] else "☐ ") + t["text"] + (f" (due {t['due']})" if t.get("due") else "") for t in db.tasks_of(p.id)]
             if tasks:

@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, QStringListModel, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction, QColor, QFont, QImage, QKeySequence, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
-    QTextImageFormat, QTextListFormat, QTextTableFormat,
+    QTextFrameFormat, QTextImageFormat, QTextLength, QTextListFormat, QTextTable, QTextTableFormat,
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QCompleter, QHBoxLayout, QInputDialog, QLabel, QMenu, QTextEdit, QToolBar, QToolButton,
@@ -24,9 +24,45 @@ from meinkorpus.core import paths
 from meinkorpus.core.db import Database
 
 _IMG_DIR = "notes_images"
+_TABLE_HINT = re.compile(r"\n?<!-- mk:tables ([\d.,;]*) -->\s*$")
+_CITE_AT = re.compile(r"\[@([\w:.\-]+)(?:[^\]]*?p+\.?\s*(\d+))?[^\]]*\]")
+
+def _fix_md_tables(md: str) -> str:
+    """Qt writes empty table cells as '||', which Markdown readers (Qt's own included) no longer see as a table."""
+    out = []
+    for line in md.split("\n"):
+        st = line.strip()
+        if st.startswith("|") and st.endswith("|") and len(st) > 1:
+            cells = st[1:-1].split("|")
+            if all(re.fullmatch(r"[\s:\-]*", c) for c in cells) and any("-" in c for c in cells):
+                cells = [c if "-" in c else "---" for c in cells]
+            else:
+                cells = [c if c.strip() else " " for c in cells]
+            line = "|" + "|".join(cells) + "|"
+        out.append(line)
+    return "\n".join(out)
+
+
+TEMPLATES = {
+    "Paper summary (6 questions)": (
+        "## Research question\n\n\n## Method and data\n\n\n## Key findings\n\n\n## Limitations\n\n\n"
+        "## Relevance to my work\n\n\n## Open questions\n\n- [ ] \n"),
+    "Critical reading (claim – evidence – warrant)": (
+        "## Central claim\n\n\n## Evidence offered\n\n\n## Warrant: why would the evidence support the claim?\n\n\n"
+        "## Weak points / alternative explanations\n\n\n## My position\n\n"),
+    "Method card": (
+        "| Aspect | Details |\n|---|---|\n| Design |  |\n| Sample / data |  |\n| Instruments |  |\n| Analysis |  |\n| Validity threats |  |\n"),
+    "Comparison table": (
+        "| Aspect | This paper | Other paper | Comment |\n|---|---|---|---|\n| Question |  |  |  |\n| Method |  |  |  |\n| Result |  |  |  |\n"),
+    "Idea / meeting note": (
+        "## Context\n\n\n## Idea\n\n\n## Next steps\n\n- [ ] \n- [ ] \n"),
+    "Quotes to use": (
+        "| Quote | Page | Where I will use it |\n|---|---|---|\n|  |  |  |\n|  |  |  |\n"),
+}
 
 
 class RichTextEdit(QTextEdit):
+    cite_clicked = Signal(str, int)        # bibkey, page (1-based; 0 = none)   — Ctrl+click on a [@key, p. N] citation
     """QTextEdit with Markdown in/out, image paste, @-citation completion, checkbox toggling."""
 
     def __init__(self, db: Database, parent=None):
@@ -49,14 +85,206 @@ class RichTextEdit(QTextEdit):
 
     # ------------------------------------------------------------ markdown
     def set_markdown(self, md: str) -> None:
-        self.document().setMarkdown(md or "", QTextDocument.MarkdownDialectGitHub)
+        md = md or ""
+        widths: list[list[float]] = []
+        m = _TABLE_HINT.search(md)
+        if m:
+            md = md[:m.start()]
+            for part in m.group(1).split(";"):
+                try:
+                    widths.append([float(x) for x in part.split(",") if x])
+                except ValueError:
+                    widths.append([])
+        self.document().setMarkdown(md, QTextDocument.MarkdownDialectGitHub)
+        self.style_tables(widths)
         self.document().setModified(False)
 
     def markdown(self) -> str:
         md = self.document().toMarkdown(QTextDocument.MarkdownDialectGitHub)
         md = re.sub(r"^\| \|", "|", md, flags=re.M)          # Qt table-header quirk
         md = md.replace("\\[", "[").replace("\\]", "]")      # Qt escapes brackets in list items; citations need them plain
-        return md.strip("\n") + ("\n" if md.strip() else "")
+        md = _fix_md_tables(md)
+        md = md.strip("\n") + ("\n" if md.strip() else "")
+        tables = self.tables()
+        if tables and md:
+            hint = ";".join(",".join(f"{w:.1f}" for w in self._col_widths(t)) for t in tables)
+            md += f"\n<!-- mk:tables {hint} -->\n"        # column widths (Markdown itself cannot store them)
+        return md
+
+    # -------------------------------------------------------------- tables
+    def tables(self) -> list[QTextTable]:
+        out: list[QTextTable] = []
+
+        def walk(frame):
+            for f in frame.childFrames():
+                if isinstance(f, QTextTable):
+                    out.append(f)
+                walk(f)
+        walk(self.document().rootFrame())
+        return out
+
+    @staticmethod
+    def _col_widths(t: QTextTable) -> list[float]:
+        cons = t.format().columnWidthConstraints()
+        n = t.columns()
+        if len(cons) == n and all(c.type() == QTextLength.PercentageLength for c in cons):
+            return [c.rawValue() for c in cons]
+        return [100.0 / n] * n
+
+    @staticmethod
+    def _apply_table_format(t: QTextTable, widths: list[float] | None = None) -> None:
+        n = t.columns()
+        if not widths or len(widths) != n or sum(widths) <= 0:
+            widths = [100.0 / n] * n
+        tot = sum(widths)
+        fmt = t.format()
+        fmt.setBorder(1)
+        fmt.setBorderBrush(QColor("#000000"))
+        fmt.setBorderStyle(QTextFrameFormat.BorderStyle_Solid)
+        fmt.setBorderCollapse(True)
+        fmt.setCellPadding(5)
+        fmt.setCellSpacing(0)
+        fmt.setTopMargin(6)
+        fmt.setBottomMargin(6)
+        fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        fmt.setColumnWidthConstraints([QTextLength(QTextLength.PercentageLength, w * 100.0 / tot) for w in widths])
+        fmt.setHeaderRowCount(1)
+        t.setFormat(fmt)
+
+    def style_tables(self, widths: list[list[float]] | None = None) -> None:
+        """Black grid lines, full width, stored column widths — applied after loading Markdown."""
+        for i, t in enumerate(self.tables()):
+            cur = self._col_widths(t) if not widths else (widths[i] if i < len(widths) else None)
+            self._apply_table_format(t, cur)
+
+    def current_table(self) -> QTextTable | None:
+        return self.textCursor().currentTable()
+
+    def table_op(self, op: str) -> None:
+        t = self.current_table()
+        if not t:
+            return
+        cell = t.cellAt(self.textCursor())
+        r, c = cell.row(), cell.column()
+        widths = self._col_widths(t)
+        cur = self.textCursor()
+        cur.beginEditBlock()
+        if op == "row_above":
+            t.insertRows(r, 1)
+        elif op == "row_below":
+            t.insertRows(r + 1, 1)
+        elif op == "col_left":
+            t.insertColumns(c, 1)
+            widths.insert(c, sum(widths) / len(widths))
+        elif op == "col_right":
+            t.insertColumns(c + 1, 1)
+            widths.insert(c + 1, sum(widths) / len(widths))
+        elif op == "del_row":
+            if t.rows() > 1:
+                t.removeRows(r, 1)
+        elif op == "del_col":
+            if t.columns() > 1:
+                t.removeColumns(c, 1)
+                widths.pop(c)
+        elif op == "del_table":
+            t.removeRows(0, t.rows())
+            cur.endEditBlock()
+            return
+        elif op == "even":
+            widths = [1.0] * t.columns()
+        elif op in ("wider", "narrower"):
+            delta = 5.0 if op == "wider" else -5.0
+            tot = sum(widths)
+            pct = [w * 100.0 / tot for w in widths]
+            other = c + 1 if c + 1 < len(pct) else c - 1
+            if other >= 0 and pct[c] + delta >= 5 and pct[other] - delta >= 5:
+                pct[c] += delta
+                pct[other] -= delta
+            widths = pct
+        self._apply_table_format(t, widths)
+        cur.endEditBlock()
+
+    def table_menu(self, parent=None) -> QMenu:
+        m = QMenu("Table", parent or self)
+        for label, op in (("Insert row above", "row_above"), ("Insert row below", "row_below"), ("Insert column left", "col_left"),
+                          ("Insert column right", "col_right"), (None, None), ("Delete row", "del_row"), ("Delete column", "del_col"),
+                          ("Delete table", "del_table"), (None, None), ("Column wider", "wider"), ("Column narrower", "narrower"),
+                          ("Equal column widths", "even")):
+            if label is None:
+                m.addSeparator()
+            else:
+                m.addAction(QAction(label, m, triggered=lambda _=False, o=op: self.table_op(o)))
+        return m
+
+    def contextMenuEvent(self, e):
+        cur = self.cursorForPosition(e.pos())
+        m = self.createStandardContextMenu()
+        if cur.currentTable():
+            self.setTextCursor(cur)
+            m.addSeparator()
+            m.addMenu(self.table_menu(m))
+        m.exec(e.globalPos())
+
+    # column borders can be dragged with the mouse, as in a word processor
+    def _boundary_at(self, pos):
+        layout = self.document().documentLayout()
+        dx, dy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
+        for t in self.tables():
+            rect = layout.frameBoundingRect(t)
+            x, y = pos.x() + dx, pos.y() + dy
+            if not (rect.top() <= y <= rect.bottom()):
+                continue
+            pct = self._col_widths(t)
+            tot = sum(pct)
+            acc = 0.0
+            for k in range(len(pct) - 1):
+                acc += pct[k]
+                bx = rect.left() + rect.width() * acc / tot
+                if abs(x - bx) <= 4:
+                    return t, k, rect
+        return None
+
+    def mouseMoveEvent(self, e):
+        drag = getattr(self, "_col_drag", None)
+        if drag:
+            t, k, rect = drag
+            pct = self._col_widths(t)
+            tot = sum(pct)
+            pct = [p * 100.0 / tot for p in pct]
+            left = sum(pct[:k])
+            x = e.position().x() + self.horizontalScrollBar().value()
+            new = (x - rect.left()) / max(1.0, rect.width()) * 100.0 - left
+            pair = pct[k] + pct[k + 1]
+            new = max(4.0, min(pair - 4.0, new))
+            pct[k], pct[k + 1] = new, pair - new
+            self._apply_table_format(t, pct)
+            return
+        self.viewport().setCursor(Qt.SplitHCursor if self._boundary_at(e.position().toPoint()) else Qt.IBeamCursor)
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            hit = self._boundary_at(e.position().toPoint())
+            if hit:
+                self._col_drag = hit
+                self.textCursor().beginEditBlock()
+                return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if getattr(self, "_col_drag", None):
+            self._col_drag = None
+            self.textCursor().endEditBlock()
+            self.textChanged.emit()
+            return
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
+            cur = self.cursorForPosition(e.position().toPoint())
+            text, at = cur.block().text(), cur.positionInBlock()
+            for m in _CITE_AT.finditer(text):
+                if m.start() <= at <= m.end():
+                    self.cite_clicked.emit(m.group(1), int(m.group(2)) if m.group(2) else 0)
+                    return
+        super().mouseReleaseEvent(e)
 
     # ------------------------------------------------------------- citing
     def refresh_papers(self) -> None:
@@ -230,12 +458,18 @@ class RichTextEdit(QTextEdit):
         cur.setBlockFormat(bf)
 
     def insert_table(self, rows: int = 3, cols: int = 3):
-        fmt = QTextTableFormat()
-        fmt.setCellPadding(4)
-        fmt.setCellSpacing(0)
-        fmt.setBorder(0.5)
-        fmt.setHeaderRowCount(1)
-        self.textCursor().insertTable(rows, cols, fmt)
+        cur = self.textCursor()
+        if cur.currentTable():                      # no table inside a table: continue after it
+            cur.movePosition(QTextCursor.End)
+        self._fresh_block(cur)
+        t = cur.insertTable(rows, cols)
+        self._apply_table_format(t)
+        self.setTextCursor(t.cellAt(0, 0).firstCursorPosition())
+        after = QTextCursor(self.document())
+        after.movePosition(QTextCursor.End)
+        if after.currentTable():                    # always keep a paragraph below the table to continue writing
+            after.insertBlock()
+        self.setFocus()
 
     def _fresh_block(self, cur: QTextCursor) -> None:
         """Start a new plain paragraph (outside any list / quote / heading)."""
@@ -291,7 +525,12 @@ class RichTextEdit(QTextEdit):
         frag.setMarkdown(md, QTextDocument.MarkdownDialectGitHub)
         from PySide6.QtGui import QTextDocumentFragment
         cur.insertFragment(QTextDocumentFragment(frag))
-        self.setTextCursor(cur)
+        self.style_tables()
+        end = QTextCursor(self.document())
+        end.movePosition(QTextCursor.End)
+        if end.currentTable():
+            end.insertBlock()
+        self.setTextCursor(end)
         self.setFocus()
 
     # ---------------------------------------------------------------- images
@@ -386,13 +625,44 @@ class RichNotes(QWidget):
         act("1.", lambda: self.edit.toggle_list(QTextListFormat.ListDecimal), "Ctrl+Shift+7", "Numbered list (or '1. ')")
         act("☑", self.edit.set_checklist, "Ctrl+Shift+9", "Checklist (double-click the box to tick; or '[] ' + space)")
         act("❝", self.edit.set_quote, "Ctrl+Shift+Q", "Quote block (or '> ' + space)")
-        act("▦", self._table, None, "Insert table")
+        tbl = QToolButton()
+        tbl.setText("▦ Table")
+        tbl.setToolTip("Insert a table; inside a table: add / remove rows and columns, change widths (or drag a column border, or right-click)")
+        tbl.setPopupMode(QToolButton.InstantPopup)
+        tm = QMenu(tbl)
+        tm.addAction(QAction("Insert table…", tm, triggered=self._table))
+        tm.addSeparator()
+        for a in self.edit.table_menu(tm).actions():
+            tm.addAction(a)
+        tbl.setMenu(tm)
+        tb.addWidget(tbl)
         act("🖼", self._image, None, "Insert image from file (or paste a screenshot with Ctrl+V)")
         tb.addSeparator()
         act("🕒 Entry", lambda: self.edit.insert_timestamp(True), "Ctrl+T", "New dated entry (heading with date and time)")
         act("@", self._cite, "Ctrl+Shift+@", "Cite a paper (or type @)")
         tb.addSeparator()
+        tpl = QToolButton()
+        tpl.setText("Template")
+        tpl.setToolTip("Insert a note structure: summary questions, critical reading, method card, comparison table …")
+        tpl.setPopupMode(QToolButton.InstantPopup)
+        tpm = QMenu(tpl)
+        for name, md in TEMPLATES.items():
+            tpm.addAction(QAction(name, tpm, triggered=lambda _=False, t=md: self.edit.insert_markdown_at_end(t)))
+        tpl.setMenu(tpm)
+        tb.addWidget(tpl)
         act("Preview", self._preview, "Ctrl+P", "Show rendered Markdown with resolved citations in a window")
+        exp = QToolButton()
+        exp.setText("Export")
+        exp.setToolTip("Save these notes as Word, PDF, Markdown, HTML or text")
+        exp.setPopupMode(QToolButton.InstantPopup)
+        em = QMenu(exp)
+        for label, fmt in (("Word (.docx)", "docx"), ("PDF (.pdf)", "pdf"), ("Markdown (.md)", "md"), ("HTML (.html)", "html"), ("Plain text (.txt)", "txt")):
+            em.addAction(QAction(label, em, triggered=lambda _=False, f=fmt: self.export(f)))
+        em.addSeparator()
+        em.addAction(QAction("Copy all as Markdown", em, triggered=lambda: QApplication.clipboard().setText(self.clean_markdown())))
+        exp.setMenu(em)
+        tb.addWidget(exp)
+        self.export_title = "Notes"
         self.status = QLabel("")
         self.status.setObjectName("muted")
 
@@ -422,7 +692,7 @@ class RichNotes(QWidget):
             self._emit()
 
     def set_external(self, md: str) -> None:
-        if self.markdown().strip() != (md or "").strip():
+        if _TABLE_HINT.sub("", self.markdown()).strip() != _TABLE_HINT.sub("", md or "").strip():
             pos = self.edit.textCursor().position()
             self._loading = True
             self.edit.set_markdown(md)
@@ -433,7 +703,48 @@ class RichNotes(QWidget):
 
     def _emit(self):
         self.changed.emit(self.markdown())
-        self.status.setText(f"saved {_dt.datetime.now():%H:%M}")
+        words = len(self.edit.toPlainText().split())
+        self.status.setText(f"saved {_dt.datetime.now():%H:%M} · {words} words · Ctrl+click a [@key, p. N] citation to jump to the page")
+
+    def clean_markdown(self) -> str:
+        return _TABLE_HINT.sub("", self.markdown()).rstrip() + "\n"
+
+    def export(self, fmt: str) -> None:
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        name = re.sub(r"[^\w\- ]+", "", self.export_title)[:80].strip() or "notes"
+        filt = {"docx": "Word (*.docx)", "pdf": "PDF (*.pdf)", "md": "Markdown (*.md)", "html": "HTML (*.html)", "txt": "Text (*.txt)"}[fmt]
+        fn, _ = QFileDialog.getSaveFileName(self, "Export notes", f"{name}.{fmt}", filt)
+        if not fn:
+            return
+        if not fn.lower().endswith("." + fmt):
+            fn += "." + fmt
+        try:
+            if fmt == "md":
+                Path(fn).write_text(f"# {self.export_title}\n\n" + self.clean_markdown(), encoding="utf-8")
+            elif fmt == "txt":
+                Path(fn).write_text(self.export_title + "\n\n" + self.edit.toPlainText(), encoding="utf-8")
+            elif fmt == "html":
+                Path(fn).write_text(self.edit.document().toHtml(), encoding="utf-8")
+            elif fmt == "pdf":
+                from PySide6.QtGui import QPageSize, QPdfWriter
+                w = QPdfWriter(fn)
+                w.setPageSize(QPageSize(QPageSize.A4))
+                w.setTitle(self.export_title)
+                doc = self.edit.document().clone(self)
+                cur = QTextCursor(doc)
+                cur.insertHtml(f"<h2>{self.export_title}</h2><br>")
+                doc.print_(w)
+            elif fmt == "docx":
+                import docx
+                from meinkorpus.core.custom_export import markdown_into_docx
+                d = docx.Document()
+                d.add_heading(self.export_title, 0)
+                markdown_into_docx(d, self.clean_markdown())
+                d.save(fn)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Export", f"Could not export: {e}")
+            return
+        self.status.setText(f"exported → {fn}")
 
     # ---------------------------------------------------------------- slots
     def _sync_block_combo(self):
@@ -470,6 +781,6 @@ class RichNotes(QWidget):
         d.setWindowTitle("Preview")
         d.resize(760, 640)
         tb = QTextBrowser()
-        tb.setMarkdown(notes.resolve_citations(self.db, self.markdown()))
+        tb.setMarkdown(notes.resolve_citations(self.db, self.clean_markdown()))
         VL(d).addWidget(tb)
         d.exec()

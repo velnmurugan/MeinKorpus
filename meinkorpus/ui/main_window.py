@@ -624,6 +624,8 @@ class MainWindow(QMainWindow):
 
     def _open_collection(self, list_id: int):
         self.sidebar._select(("list", list_id))
+        self._show_right(True)
+        self.right.setCurrentWidget(self.collection)
 
     def _refresh_all(self, keep_id: int | None = None):
         self.sidebar.refresh()
@@ -666,6 +668,7 @@ class MainWindow(QMainWindow):
             self.sidebar._select(("all", None))
             self.search.clear()
             self.table.select_paper(pid)
+        self._show_right(True)
         self.right.setCurrentWidget(self.details)
 
     # ------------------------------------------------------------- layouts

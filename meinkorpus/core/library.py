@@ -219,7 +219,8 @@ def to_markdown(p: Paper) -> str:
     if p.summary:
         parts.append("## Summary\n\n" + p.summary)
     if p.notes:
-        parts.append("## Notes\n\n" + p.notes)
+        import re as _re
+        parts.append("## Notes\n\n" + _re.sub(r"\n?<!-- mk:tables [^>]*-->\s*$", "", p.notes).rstrip())
     return "\n\n".join(parts) + "\n"
 
 

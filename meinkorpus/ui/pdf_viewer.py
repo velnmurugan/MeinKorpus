@@ -118,6 +118,7 @@ class PdfViewer(QWidget):
         self.rich = RichNotes(db)
         self.rich.edit.setPlaceholderText("Notes while reading. Ctrl+T starts a dated entry; paste screenshots with Ctrl+V; type @ to cite; '- ', '1. ', '[] ', '# ' + space format as in Notion.")
         self.rich.changed.connect(self._save_notes_md)
+        self.rich.edit.cite_clicked.connect(self._cite_clicked)
         self._loading = False
 
         hl_box = QWidget()
@@ -282,6 +283,7 @@ class PdfViewer(QWidget):
         if paper:
             self.rich.set_markdown(paper.notes, f"last change {paper.updated_at[:16].replace('T', ' ')}")
             self.notes_title.setText(f"<b>Notes</b> — {paper.first_author_last} ({paper.year or 'n.d.'}) {paper.title[:50]}")
+            self.rich.export_title = f"Notes — {paper.first_author_last} ({paper.year or 'n.d.'}) {paper.title}"
         else:
             self.rich.set_markdown("")
             self.notes_title.setText("<b>Notes</b>")
@@ -359,6 +361,10 @@ class PdfViewer(QWidget):
 
     def _save_notes(self) -> None:
         self.rich.flush()
+
+    def _cite_clicked(self, key: str, page: int) -> None:
+        if self.paper and page and key == self.paper.bibkey:
+            self.go_to(page - 1)
 
     def set_notes_external(self, text: str) -> None:
         """Called when the Details pane changed the notes."""

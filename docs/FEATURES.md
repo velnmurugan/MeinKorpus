@@ -8,7 +8,34 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
-## Features (v0.9)
+## Features (v0.11)
+
+### New in v0.11
+
+- **Layout: list → preview → read mode.** The app starts with the paper list only. A click on a paper opens the right
+  pane with a **Preview** of the PDF (plus Details, Notes, Highlights, AI, Graph, Citations, Collection, Review); the list
+  keeps most of the width and drops less important columns when it gets narrow so titles stay readable. **Read mode**
+  (double-click, F11, or the 📖 button) shows the PDF with all highlighters on the left half and the tools on the right
+  half; "☰ Back to list" / Esc returns. ✕ on the right pane hides it again.
+- **First author's family name** in the Authors column ("Wood et al.", "van de Pol et al."), sortable.
+- **Fix details** (Paper → Fix details of selected papers… / in whole library…): re-reads the first page and proposes
+  corrected title, authors and year in a review table — by layout heuristics (title block, author lines, arXiv stamp,
+  journal header) and, when the local AI is enabled, by the model, whose answer is accepted only if it is found on the
+  page. Wrong values are marked red; nothing changes until you press Apply. Import uses the same heuristics.
+- **Custom export** (Export → Custom export…, Ctrl+Shift+E): tick the papers (individually, or whole collections /
+  tags / statuses), tick the content (details, formatted reference, key, status, tags, collections, abstract, summary,
+  notes, highlights, comments, key points, tasks, related papers), choose the format (Markdown one file or one per
+  paper, Word, HTML, text, Excel, CSV, JSON, BibTeX, RIS), grouping (collection / tag / year / status) and citation style.
+- **Notes**: real tables — black grid, full width, drag a column border to resize, Table menu / right-click to add or
+  delete rows and columns; templates (summary questions, critical reading, method card, comparison table, quotes);
+  export of the notes as Word, PDF, Markdown, HTML or text; word count; Ctrl+click on `[@key, p. N]` jumps to the page.
+- **AI**: scope "Choose papers…" opens the same tick-list (papers, collections, tags) instead of relying on the table
+  selection; ⚙ → "About me / my project" (max 400 characters) lets answers emphasise what matters for your work
+  without using it as a source.
+- **Collection and Review tabs** are always available: without a collection selected they ask which one to use or
+  create one (optionally from the selected papers).
+- **Outline** button now opens a visible panel and falls back to section headings found in the text when the PDF has
+  no bookmarks. Details → "Key points" (was "Review"); the Self-test tab is switched off.
 
 - Import PDFs (file dialog, folder import, or drag & drop onto the window). Duplicates are
   detected by file hash.
