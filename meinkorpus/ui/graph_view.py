@@ -204,6 +204,11 @@ class GraphView(QWidget):
     def _apply_label_visibility(self):
         """Small nodes show their label only when zoomed in enough (keeps big graphs readable)."""
         z = self.view.transform().m11()
+        if self.mode.currentData() != "graph":
+            for it in self.scene.items():
+                if isinstance(it, _Node):
+                    it.label.setVisible(it.pid == self.focus_id)
+            return
         n_nodes = sum(1 for it in self.scene.items() if isinstance(it, _Node))
         show_all = z >= 0.9 or n_nodes <= 40
         for it in self.scene.items():
@@ -310,23 +315,31 @@ class GraphView(QWidget):
         years = sorted({p.year for p in papers})
         y0, y1 = years[0], years[-1]
         span = max(1, y1 - y0)
-        W = max(900, 90 * (span + 1))
-        X0, ROW_H, TOP = 170, 54, 40
+        W = max(1000, 110 * (span + 1))
+        X0, TOP, COLS, DX, DY = 190, 40, 5, 15, 15
         cited = self.db.cited_by_counts()
+        import collections, math
+        per: dict[tuple[int, int], int] = collections.defaultdict(int)
+        for r, name in enumerate(rows):
+            for p in papers:
+                if name in row_of(p):
+                    per[(r, p.year)] += 1
+        row_h = [max(44, 20 + DY * math.ceil(max([per[(r, yr)] for yr in years] + [1]) / COLS)) for r in range(len(rows))]
+        row_y = [TOP + sum(row_h[:r]) for r in range(len(rows))]
+        H = TOP + sum(row_h)
         pen_grid = QPen(QColor("#e0e4e8"), 1, Qt.DashLine)
         for yr in range(y0, y1 + 1):
             x = X0 + (yr - y0) / span * (W - X0 - 40)
-            self.scene.addLine(x, TOP - 10, x, TOP + ROW_H * len(rows), pen_grid)
+            self.scene.addLine(x, TOP - 10, x, H, pen_grid)
             t = self.scene.addText(str(yr))
             t.setDefaultTextColor(QColor("#607d8b"))
             t.setPos(x - 16, TOP - 34)
         nodes: dict[int, _Node] = {}
-        import collections
         slot_used: dict[tuple[int, int], int] = collections.defaultdict(int)
         for r, name in enumerate(rows):
-            y = TOP + ROW_H * r + ROW_H / 2
-            self.scene.addLine(X0 - 10, y, W, y, QPen(QColor("#eceff1"), 1))
-            lab = self.scene.addText(name[:24])
+            y = row_y[r] + row_h[r] / 2
+            self.scene.addLine(X0 - 10, row_y[r] + row_h[r], W, row_y[r] + row_h[r], QPen(QColor("#eceff1"), 1))
+            lab = self.scene.addText(name[:26])
             lab.setDefaultTextColor(QColor("#37474f"))
             lab.setPos(8, y - 10)
             for p in papers:
@@ -334,8 +347,10 @@ class GraphView(QWidget):
                     continue
                 k = slot_used[(r, p.year)]
                 slot_used[(r, p.year)] += 1
-                x = X0 + (p.year - y0) / span * (W - X0 - 40) + (k % 4) * 14
-                yy = y + ((k // 4) % 3 - 1) * 13
+                n_here = per[(r, p.year)]
+                n_rows = math.ceil(n_here / COLS)
+                x = X0 + (p.year - y0) / span * (W - X0 - 40) + (k % COLS) * DX
+                yy = row_y[r] + 12 + (k // COLS) * DY + (row_h[r] - 20 - n_rows * DY) / 2
                 rad = 6 + 2.5 * min(cited.get(p.id, 0), 6)
                 node = _Node(p.id, p.title, rad, STATUS_COLORS[p.status], self)
                 node.label.setVisible(False)

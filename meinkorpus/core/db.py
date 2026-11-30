@@ -160,7 +160,7 @@ class Database:
             base = f"{last}{r['year'] or ''}{words[0] if words else 'paper'}"
             key, i = base, 1
             while key in taken:
-                key = f"{base}{'abcdefghij'[i % 10]}"
+                key = f"{base}{'abcdefghij'[i]}" if i < 10 else f"{base}{i}"
                 i += 1
             taken.add(key)
             self.conn.execute("UPDATE papers SET bibkey = ? WHERE id = ?", (key, r["id"]))
