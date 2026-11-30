@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.a_attach = act("Attach PDF…", self._attach_pdf)
         self.a_new_ref = act("New reference (no PDF)…", self._new_reference)
         self.a_new_list = act("New collection", lambda: self.sidebar.new_list(None), "Ctrl+L")
+        self.a_new_smart = act("Save current filter as smart collection…", self._save_smart, tip="A smart collection is a saved search that updates itself (rules: text, status, tags, year, rating, depth…)")
         self.a_read = act("Open reader", lambda: self._open_reader(self.table.current_paper()), "Ctrl+R")
         self.a_external = act("Open in system viewer", self._open_external, "Ctrl+Shift+R")
         self.a_delete = act("Remove", self._delete_selected, "Delete")
@@ -251,7 +252,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        for a in (self.a_import, self.a_import_dir, self.a_import_refs, self.a_match, self.a_new_ref, None, self.a_new_list):
+        for a in (self.a_import, self.a_import_dir, self.a_import_refs, self.a_match, self.a_new_ref, None, self.a_new_list, self.a_new_smart):
             f.addSeparator() if a is None else f.addAction(a)
         f.addSeparator()
         f.addMenu(exp_btn)
@@ -454,11 +455,31 @@ class MainWindow(QMainWindow):
             f["order"] = "rating DESC, added_at DESC"
         elif kind == "tasks":
             f["ids"] = self.db.papers_with_open_tasks()
+        elif kind == "smart":
+            from meinkorpus.core import smart
+            l = smart.get(self.db, value)
+            f["ids"] = [p.id for p in smart.evaluate(self.db, l["rules"])] if l else []
         self.table.set_filter(**f)
         if kind == "starred":
             self.table.model_.papers = [p for p in self.table.model_.papers if p.rating >= 4]
             self.table.model_.layoutChanged.emit()
         self.count_label.setText(f"{self.table.proxy.rowCount()} papers")
+
+    def _save_smart(self):
+        kind, value = self.sidebar.current_selection()
+        rules = {"query": self.search.text().strip(), "fulltext": self.fulltext.isChecked(),
+                 "year_from": self.year_from.value(), "year_to": self.year_to.value()}
+        if kind == "status":
+            rules["status"] = value
+        elif kind == "tag":
+            rules["tags_all"] = [value]
+        elif kind == "list":
+            rules["list_id"] = value
+        elif kind == "no_pdf":
+            rules["has_pdf"] = False
+        elif kind == "starred":
+            rules["min_rating"] = 4
+        self.sidebar.new_smart(rules)
 
     def _on_sidebar(self, kind: str, value):
         if kind == "review":

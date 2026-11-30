@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem
+from PySide6.QtWidgets import QDialog, QInputDialog, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem
 
 from meinkorpus.core.db import STATUS_LABELS, Database
 
@@ -63,6 +63,14 @@ class Sidebar(QTreeWidget):
             it = self._leaf(tags, f"{t['name']} ({t['n']})", "tag", t["name"])
             it.setForeground(0, QColor(t["color"]).darker(140))
             it.setData(0, EXTRA, t["id"])
+
+        from meinkorpus.core import smart
+        sm = smart.all_lists(self.db)
+        if sm:
+            sec = self._section("SMART COLLECTIONS")
+            for l in sm:
+                it = self._leaf(sec, f"⚡ {l['name']} ({smart.count(self.db, l['rules'])})", "smart", l["id"])
+                it.setToolTip(0, smart.describe(l["rules"]))
 
         lists = self._section("COLLECTIONS")
         rows = self.db.list_tree()
@@ -194,6 +202,9 @@ class Sidebar(QTreeWidget):
                     mv.addAction(QAction(l["name"], self, triggered=lambda _, t=l["id"]: self._move_list(value, t)))
             menu.addSeparator()
             menu.addAction(QAction("Delete collection", self, triggered=lambda: self._delete_list(value, it.text(0))))
+        elif kind == "smart":
+            menu.addAction(QAction("Edit rules…", self, triggered=lambda: self.edit_smart(value)))
+            menu.addAction(QAction("Delete smart collection", self, triggered=lambda: self._delete_smart(value)))
         elif kind == "tag":
             tid = it.data(0, EXTRA)
             menu.addAction(QAction("Rename tag…", self, triggered=lambda: self._rename_tag(tid, value)))
@@ -201,6 +212,34 @@ class Sidebar(QTreeWidget):
         else:
             menu.addAction(QAction("New collection…", self, triggered=lambda: self.new_list(None)))
         menu.exec(self.viewport().mapToGlobal(pos))
+
+    def edit_smart(self, sid: int):
+        from meinkorpus.core import smart
+        from meinkorpus.ui.smart_dialog import SmartDialog
+        l = smart.get(self.db, sid)
+        if not l:
+            return
+        d = SmartDialog(self.db, l["name"], l["rules"], self)
+        if d.exec() == QDialog.Accepted:
+            smart.update(self.db, sid, d.name.text().strip(), d.rules())
+            self.refresh(("smart", sid))
+            self.data_changed.emit()
+
+    def new_smart(self, rules: dict | None = None):
+        from meinkorpus.core import smart
+        from meinkorpus.ui.smart_dialog import SmartDialog
+        d = SmartDialog(self.db, "", rules or {}, self)
+        if d.exec() == QDialog.Accepted:
+            sid = smart.add(self.db, d.name.text().strip(), d.rules())
+            self.refresh(("smart", sid))
+            self.data_changed.emit()
+            self._select(("smart", sid))
+
+    def _delete_smart(self, sid: int):
+        from meinkorpus.core import smart
+        smart.delete(self.db, sid)
+        self.refresh(("all", None))
+        self.data_changed.emit()
 
     def _move_list(self, lid, parent):
         self.db.set_list_parent(lid, parent)

@@ -53,6 +53,9 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Smart collections** (File → "Save current filter as smart collection…", or edit rules by right-click in the
+  sidebar): saved searches that update themselves — text, status, tags (all / any / none of), year range, PDF yes/no,
+  rating, reading depth, "added in the last N days", inside a collection. Shown with a ⚡ and a live count.
 - **AI chat** — the AI tab is a conversation per scope (paper / selection / collection / tags / library): follow-up
   questions carry the last 3 turns as context, and short or pronoun-style follow-ups ("and the effect size?") are first
   rewritten into a standalone question for retrieval (shown as "understood as: …"). Conversations are saved; "History ▾"
