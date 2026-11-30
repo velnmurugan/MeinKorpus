@@ -144,9 +144,25 @@ def _short_authors(a: str) -> str:
 class PaperTable(QTableView):
     current_paper_changed = Signal(object)  # Paper | None
     open_requested = Signal(object)         # Paper (double-click)
+    tags_toggled = Signal()                 # after a number-key tag toggle
+
+    def keyPressEvent(self, e):
+        # Zotero-style: number keys 1–9 toggle the quick tags on the selected papers
+        if Qt.Key_1 <= e.key() <= Qt.Key_9 and e.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
+            quick = self.db.quick_tags()
+            i = e.key() - Qt.Key_1
+            if i < len(quick) and quick[i]:
+                sel = self.selected_papers()
+                if sel:
+                    for p in sel:
+                        self.db.toggle_tag(p.id, quick[i])
+                    self.tags_toggled.emit()
+                    return
+        super().keyPressEvent(e)
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
+        self.db = db
         self.model_ = PaperModel(db)
         self.proxy = QSortFilterProxyModel(self)
         self.proxy.setSourceModel(self.model_)

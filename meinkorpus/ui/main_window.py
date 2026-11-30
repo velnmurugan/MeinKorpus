@@ -150,6 +150,7 @@ class MainWindow(QMainWindow):
         self.table.open_requested.connect(self._open_reader)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.tags_toggled.connect(lambda: self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None))
         self.details.paper_saved.connect(self._after_save)
         self.details.open_paper.connect(self._jump_to)
         self.details.detect_requested.connect(self._detect_citations)
@@ -204,6 +205,7 @@ class MainWindow(QMainWindow):
         self.a_dupes = act("Find duplicates…", self._find_dupes)
         self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
         self.a_redetect = act("Re-detect title/authors from PDF", self._redetect_meta, tip="Read title, authors, year, DOI again from the PDF's first page (fixes 'inr-019.dvi'-style titles)")
+        self.a_batch = act("Edit selected papers…", self._batch_edit, "Ctrl+E", tip="Change status, tags, priority, rating, year, venue for all selected papers at once")
         self.a_split = act("Split proceedings PDF into papers…", self._split_proceedings, tip="One conference/journal PDF → one library entry per paper (detects boundaries via bookmarks or abstracts)")
         self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
@@ -272,6 +274,7 @@ class MainWindow(QMainWindow):
         p.addAction(self.a_refs)
         p.addAction(self.a_dupes)
         p.addSeparator()
+        p.addAction(self.a_batch)
         p.addAction(self.a_redetect)
         p.addAction(self.a_fix_titles)
         p.addAction(self.a_split)
@@ -773,6 +776,21 @@ class MainWindow(QMainWindow):
         self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
         self.right.setCurrentWidget(self.cites)
 
+    def _batch_edit(self):
+        sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
+        if not sel:
+            return
+        self.details.flush()
+        from meinkorpus.ui.batch_dialog import BatchDialog
+        d = BatchDialog(self.db, sel, self)
+        if d.exec() == BatchDialog.Accepted:
+            self._refresh_all(keep_id=sel[0].id)
+
+    def _toggle_quick(self, name: str):
+        for p in self.table.selected_papers():
+            self.db.toggle_tag(p.id, name)
+        self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
+
     def _split_proceedings(self):
         p = self.table.current_paper()
         if not p or not p.file_path or not p.abs_path.exists():
@@ -875,6 +893,13 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_external)
         m.addAction(self.a_attach)
         m.addSeparator()
+        m.addAction(self.a_batch)
+        qt = m.addMenu("Toggle tag (number keys)")
+        for i, name in enumerate(self.db.quick_tags()):
+            if name:
+                qt.addAction(QAction(f"{i + 1}  {name}", self, triggered=lambda _, n=name: self._toggle_quick(n)))
+        if qt.isEmpty():
+            qt.addAction(QAction("(assign number keys to tags: right-click a tag in the sidebar)", self)).setEnabled(False)
         st = m.addMenu("Set status")
         for key, label in STATUS_LABELS.items():
             st.addAction(QAction(label, self, triggered=lambda _, k=key: self._set_status(k)))

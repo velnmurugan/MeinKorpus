@@ -295,11 +295,12 @@ class DetailPane(QWidget):
         self.links.setContextMenuPolicy(Qt.CustomContextMenu)
         self.links.customContextMenuRequested.connect(self._link_menu)
         lay.addWidget(self.links)
-        self.backlinks_label = QLabel("<b>Mentioned in</b>")
+        self.backlinks_label = QLabel("<b>Mentioned in</b> — where your own notes cite this paper (@key)")
         lay.addWidget(self.backlinks_label)
         self.backlinks = QListWidget()
-        self.backlinks.setMaximumHeight(140)
-        self.backlinks.setToolTip("Collections, claims and paper notes that cite this paper via @key")
+        self.backlinks.setMaximumHeight(220)
+        self.backlinks.setWordWrap(True)
+        self.backlinks.setToolTip("Collection syntheses, memos, claims and other papers' notes that cite this paper via @key. Double-click opens.")
         self.backlinks.itemDoubleClicked.connect(self._open_backlink)
         lay.addWidget(self.backlinks)
         row = QHBoxLayout()
@@ -559,8 +560,10 @@ class DetailPane(QWidget):
             self.links.addItem(it)
         self.backlinks.clear()
         for b in self.db.backlinks(self.paper.id):
-            icon = {"collection": "📁", "claim": "⚖", "paper": "📄"}[b["kind"]]
-            it = QListWidgetItem(f"{icon} {b['name'][:90]}")
+            icon = {"collection": "📁", "claim": "⚖", "paper": "📄", "memo": "📝"}.get(b["kind"], "•")
+            head = f"{icon} {b['name'][:90]}" + (f"  ({b['n']}×)" if b.get("n", 1) > 1 else "")
+            body = "\n".join(f"    “{s[:220]}”" for s in b.get("snippets", [])[:2])
+            it = QListWidgetItem(head + ("\n" + body if body else ""))
             it.setData(Qt.UserRole, b)
             self.backlinks.addItem(it)
         self.backlinks_label.setVisible(self.backlinks.count() > 0)
@@ -571,7 +574,7 @@ class DetailPane(QWidget):
         if b["kind"] == "paper":
             self.open_paper.emit(b["id"])
         else:
-            self.open_collection.emit(b["id"])
+            self.open_collection.emit(b["id"])   # collection, memo and claim all live in the collection workspace
 
     def _link_menu(self, pos):
         it = self.links.itemAt(pos)

@@ -59,8 +59,10 @@ class Sidebar(QTreeWidget):
             it.setForeground(0, QColor("#c0392b"))
 
         tags = self._section("TAGS")
+        quick = [q.lower() for q in self.db.quick_tags()]
         for t in self.db.all_tags():
-            it = self._leaf(tags, f"{t['name']} ({t['n']})", "tag", t["name"])
+            k = (quick.index(t["name"].lower()) + 1) if t["name"].lower() in quick else 0
+            it = self._leaf(tags, (f"[{k}] " if k else "") + f"{t['name']} ({t['n']})", "tag", t["name"])
             it.setForeground(0, QColor(t["color"]).darker(140))
             it.setData(0, EXTRA, t["id"])
 
@@ -208,6 +210,14 @@ class Sidebar(QTreeWidget):
         elif kind == "tag":
             tid = it.data(0, EXTRA)
             menu.addAction(QAction("Rename tag…", self, triggered=lambda: self._rename_tag(tid, value)))
+            menu.addAction(QAction("Colour…", self, triggered=lambda: self._color_tag(tid)))
+            qk = menu.addMenu("Number key (toggle on selected papers)")
+            quick = self.db.quick_tags()
+            for i in range(9):
+                cur = quick[i] if i < len(quick) else ""
+                a = QAction(f"{i + 1}" + (f"  — {cur}" if cur else ""), self, checkable=True, checked=cur.lower() == value.lower())
+                a.triggered.connect(lambda _, n=i: self._assign_quick(n, value))
+                qk.addAction(a)
             menu.addAction(QAction("Delete tag", self, triggered=lambda: self._delete_tag(tid, value)))
         else:
             menu.addAction(QAction("New collection…", self, triggered=lambda: self.new_list(None)))
@@ -259,6 +269,23 @@ class Sidebar(QTreeWidget):
             self.db.delete_list(lid)
             self.data_changed.emit()
             self.refresh(("all", None))
+
+    def _color_tag(self, tid):
+        from PySide6.QtWidgets import QColorDialog
+        c = QColorDialog.getColor(parent=self, title="Tag colour")
+        if c.isValid():
+            self.db.set_tag_color(tid, c.name())
+            self.refresh()
+            self.data_changed.emit()
+
+    def _assign_quick(self, slot: int, name: str):
+        quick = self.db.quick_tags()
+        quick = [q for q in quick if q.lower() != name.lower()]
+        while len(quick) < 9:
+            quick.append("")
+        quick[slot] = name
+        self.db.set_quick_tags(quick)
+        self.data_changed.emit()
 
     def _rename_tag(self, tid, old):
         name, ok = QInputDialog.getText(self, "Rename tag", "Name:", text=old)

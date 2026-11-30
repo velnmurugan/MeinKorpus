@@ -53,6 +53,12 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Note backlinks** (Details → Related → "Mentioned in"): every place your own writing cites this paper via `@key` —
+  collection syntheses, memos, claims, other papers' notes — with the sentence around the citation. Double-click opens it.
+- **Tag colours and number keys**: right-click a tag in the sidebar → Colour…, or bind it to a number key; in the
+  table, keys 1–9 toggle those tags on all selected papers (Zotero style). Unbound: the nine most used tags.
+- **Batch edit** (Ctrl+E, Paper → Edit selected papers…): status, add/remove tags, priority, rating, year, venue, entry
+  type, add to collection, re-detect metadata — for all selected papers at once.
 - **Split proceedings** (Paper → "Split proceedings PDF into papers…"): one conference or journal-issue PDF becomes
   one entry per paper. Boundaries come from the PDF bookmarks when there is one per paper, otherwise from page
   heuristics (abstract block, author e-mails/affiliations, previous page's reference list). You can untick (= merge)

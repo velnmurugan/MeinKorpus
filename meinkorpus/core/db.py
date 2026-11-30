@@ -182,12 +182,28 @@ class Database:
         if not p or not p.bibkey:
             return []
         needle = f"@{p.bibkey}"
-        out = [{"kind": "collection", "id": r["id"], "name": r["name"]}
-               for r in self.conn.execute("SELECT id, name FROM lists WHERE instr(notes, ?) > 0", (needle,))]
-        out += [{"kind": "claim", "id": r["list_id"], "name": r["text"][:80]}
+
+        def snippets(text: str, n: int = 3) -> list[str]:
+            import re as _re
+            out = []
+            for m in _re.finditer(_re.escape(needle), text or ""):
+                a = max(0, m.start() - 110)
+                b = min(len(text), m.end() + 110)
+                snip = " ".join(text[a:b].split())
+                out.append(("…" if a > 0 else "") + snip + ("…" if b < len(text) else ""))
+                if len(out) >= n:
+                    break
+            return out
+
+        out = [{"kind": "collection", "id": r["id"], "name": r["name"], "snippets": snippets(r["notes"]), "n": r["notes"].count(needle)}
+               for r in self.conn.execute("SELECT id, name, notes FROM lists WHERE instr(notes, ?) > 0", (needle,))]
+        out += [{"kind": "memo", "id": r["list_id"], "name": f"memo {r['created_at'][:10]} in {r['lname']}", "snippets": snippets(r["text"]), "n": 1}
+                for r in self.conn.execute("SELECT m.list_id, m.text, m.created_at, l.name lname FROM memos m JOIN lists l ON l.id = m.list_id WHERE instr(m.text, ?) > 0", (needle,))]
+        out += [{"kind": "claim", "id": r["list_id"], "name": r["text"][:80], "snippets": [], "n": 1}
                 for r in self.conn.execute("SELECT c.list_id, c.text FROM claims c JOIN claim_papers cp ON cp.claim_id = c.id WHERE cp.paper_id = ?", (paper_id,))]
-        out += [{"kind": "paper", "id": r["id"], "name": r["title"]}
-                for r in self.conn.execute("SELECT id, title FROM papers WHERE id != ? AND (instr(notes, ?) > 0 OR instr(summary, ?) > 0)", (paper_id, needle, needle))]
+        out += [{"kind": "paper", "id": r["id"], "name": r["title"], "snippets": snippets(r["notes"]) + snippets(r["summary"]),
+                 "n": r["notes"].count(needle) + r["summary"].count(needle)}
+                for r in self.conn.execute("SELECT id, title, notes, summary FROM papers WHERE id != ? AND (instr(notes, ?) > 0 OR instr(summary, ?) > 0)", (paper_id, needle, needle))]
         return out
 
     # ---------------------------------------------------------- collection notes
@@ -439,6 +455,38 @@ class Database:
             self.conn.execute("INSERT OR IGNORE INTO paper_tags (paper_id, tag_id) VALUES (?, ?)", (paper_id, tid))
         self.conn.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM paper_tags)")
         self.conn.commit()
+
+    def set_tag_color(self, tag_id: int, color: str) -> None:
+        self.conn.execute("UPDATE tags SET color = ? WHERE id = ?", (color, tag_id))
+        self.conn.commit()
+
+    def toggle_tag(self, paper_id: int, name: str) -> bool:
+        """Add the tag if the paper lacks it, else remove it. Returns True if it is now set."""
+        tid = self.ensure_tag(name)
+        has = self.conn.execute("SELECT 1 FROM paper_tags WHERE paper_id = ? AND tag_id = ?", (paper_id, tid)).fetchone()
+        if has:
+            self.conn.execute("DELETE FROM paper_tags WHERE paper_id = ? AND tag_id = ?", (paper_id, tid))
+        else:
+            self.conn.execute("INSERT OR IGNORE INTO paper_tags (paper_id, tag_id) VALUES (?, ?)", (paper_id, tid))
+        self.conn.commit()
+        return not has
+
+    def quick_tags(self) -> list[str]:
+        """Tags bound to number keys 1–9 (setting 'quick_tags', JSON list); default: the 9 most used."""
+        import json as _json
+        raw = self.get_setting("quick_tags")
+        if raw:
+            try:
+                names = [n for n in _json.loads(raw) if n]
+                return names[:9]
+            except Exception:  # noqa: BLE001
+                pass
+        tags = sorted(self.all_tags(), key=lambda t: (-t["n"], t["name"].lower()))
+        return [t["name"] for t in tags[:9]]
+
+    def set_quick_tags(self, names: list[str]) -> None:
+        import json as _json
+        self.set_setting("quick_tags", _json.dumps(names[:9]))
 
     def rename_tag(self, tag_id: int, new_name: str) -> None:
         self.conn.execute("UPDATE tags SET name = ? WHERE id = ?", (new_name.strip(), tag_id))
