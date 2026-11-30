@@ -53,6 +53,10 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Split proceedings** (Paper → "Split proceedings PDF into papers…"): one conference or journal-issue PDF becomes
+  one entry per paper. Boundaries come from the PDF bookmarks when there is one per paper, otherwise from page
+  heuristics (abstract block, author e-mails/affiliations, previous page's reference list). You can untick (= merge)
+  or correct first pages before importing; tags and collections of the proceedings record are inherited.
 - **Smart collections** (File → "Save current filter as smart collection…", or edit rules by right-click in the
   sidebar): saved searches that update themselves — text, status, tags (all / any / none of), year range, PDF yes/no,
   rating, reading depth, "added in the last N days", inside a collection. Shown with a ⚡ and a live count.

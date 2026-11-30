@@ -204,6 +204,7 @@ class MainWindow(QMainWindow):
         self.a_dupes = act("Find duplicates…", self._find_dupes)
         self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
         self.a_redetect = act("Re-detect title/authors from PDF", self._redetect_meta, tip="Read title, authors, year, DOI again from the PDF's first page (fixes 'inr-019.dvi'-style titles)")
+        self.a_split = act("Split proceedings PDF into papers…", self._split_proceedings, tip="One conference/journal PDF → one library entry per paper (detects boundaries via bookmarks or abstracts)")
         self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
         self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
@@ -273,6 +274,7 @@ class MainWindow(QMainWindow):
         p.addSeparator()
         p.addAction(self.a_redetect)
         p.addAction(self.a_fix_titles)
+        p.addAction(self.a_split)
         p.addSeparator()
         p.addAction(self.a_annot_in)
         p.addAction(self.a_annot_out)
@@ -770,6 +772,19 @@ class MainWindow(QMainWindow):
         st = references.stats(self.db)
         self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
         self.right.setCurrentWidget(self.cites)
+
+    def _split_proceedings(self):
+        p = self.table.current_paper()
+        if not p or not p.file_path or not p.abs_path.exists():
+            QMessageBox.information(self, "Split", "Select a paper that has a PDF.")
+            return
+        self.details.flush()
+        from meinkorpus.ui.split_dialog import SplitDialog
+        d = SplitDialog(self.db, p, self)
+        if d.exec() == SplitDialog.Accepted:
+            self.viewer.load(None)
+            self._refresh_all(keep_id=d.imported[0] if d.imported else None)
+            self._status(f"Imported {len(d.imported)} paper(s) from the proceedings.")
 
     def _redetect_meta(self):
         self.details.flush()
