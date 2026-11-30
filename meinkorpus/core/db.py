@@ -84,7 +84,9 @@ class Database:
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.execute("PRAGMA journal_mode = WAL")
+        # WAL is fastest, but its side files confuse folder-sync tools (OneDrive, Dropbox, USB): use the plain
+        # rollback journal when the library lives in a user-chosen folder.
+        self.conn.execute("PRAGMA journal_mode = " + ("DELETE" if paths.is_custom_location() else "WAL"))
         self._init_schema()
 
     def _init_schema(self) -> None:

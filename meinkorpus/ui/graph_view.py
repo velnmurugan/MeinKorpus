@@ -135,6 +135,14 @@ class GraphView(QWidget):
         self.view.wheelEvent = self._wheel
 
         bar = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Graph", "graph")
+        self.mode.addItem("Timeline (year × tag)", "timeline_tag")
+        self.mode.addItem("Timeline (year × collection)", "timeline_list")
+        self.mode.addItem("Timeline (year × status)", "timeline_status")
+        self.mode.setToolTip("Timeline: every library paper as a dot at its year, one row per tag/collection/status; size = cited by your papers; dashed arcs = citations inside the library")
+        self.mode.currentIndexChanged.connect(self.rebuild)
+        bar.addWidget(self.mode)
         self.scope = QComboBox()
         self.scope.addItems(["Whole library", "Selected paper: direct links", "Selected paper: 2 hops"])
         self.scope.setToolTip("Select a paper in the table, then restrict the graph to its neighbourhood")
@@ -166,16 +174,27 @@ class GraphView(QWidget):
         bar.addStretch()
         bar.addWidget(relayout)
         bar.addWidget(fit)
+        self.mode.currentIndexChanged.connect(lambda i: self.legend.setText(self._legend_text()))
         legend = QLabel("Filled node = paper in library (size = cited by library papers, colour = status: grey to read, orange reading, green read). "
                         "Hollow node = cited work you don't have (size = how many of your papers cite it; double-click → add as reference). "
                         "Dashed arrow = detected automatically. Drag nodes, wheel zooms, double-click opens.")
         legend.setObjectName("muted")
         legend.setWordWrap(True)
+        self.legend = legend
+        self._legend_graph = legend.text()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.addLayout(bar)
         lay.addWidget(self.view)
         lay.addWidget(legend)
+
+    def _legend_text(self) -> str:
+        if self.mode.currentData() == "graph":
+            return self._legend_graph
+        return ("Timeline: one dot per paper at its publication year, one row per tag / collection / status. "
+                "Colour = status (grey to read, orange reading, green read), size = how many of your papers cite it, "
+                "dashed arcs = citations inside your library. Hover shows the title; double-click opens. "
+                "Thin years and empty rows show where the corpus has gaps.")
 
     def _wheel(self, e):
         f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
@@ -198,6 +217,9 @@ class GraphView(QWidget):
 
     def rebuild(self, *_):
         self.scene.clear()
+        if self.mode.currentData() != "graph":
+            self._build_timeline(self.mode.currentData())
+            return
         papers = {p.id: p for p in self.db.list_papers()}
         links = self.db.all_links()
         rel = self.rel.currentData()
@@ -264,6 +286,77 @@ class GraphView(QWidget):
         self._force_layout(nodes, links + ext_links)
         self.fit()
         self._apply_label_visibility()
+
+    def _build_timeline(self, kind: str):
+        papers = [p for p in self.db.list_papers() if p.year]
+        if not papers:
+            t = self.scene.addText("No papers with a year yet.")
+            t.setDefaultTextColor(QColor("#888"))
+            return
+        # rows
+        if kind == "timeline_tag":
+            tags = sorted(self.db.all_tags(), key=lambda t: -t["n"])[:14]
+            rows = [t["name"] for t in tags] + ["(no tag)"]
+            row_of = lambda p: [t for t in p.tags if t in rows] or ["(no tag)"]  # noqa: E731
+        elif kind == "timeline_list":
+            lists = self.db.list_tree()
+            names = {l["id"]: l["name"] for l in lists}
+            rows = [l["name"] for l in lists][:14] + ["(no collection)"]
+            row_of = lambda p: [names[l] for l in self.db.lists_of(p.id) if names.get(l) in rows] or ["(no collection)"]  # noqa: E731
+        else:
+            from meinkorpus.core.db import STATUS_LABELS
+            rows = list(STATUS_LABELS.values())
+            row_of = lambda p: [STATUS_LABELS[p.status]]  # noqa: E731
+        years = sorted({p.year for p in papers})
+        y0, y1 = years[0], years[-1]
+        span = max(1, y1 - y0)
+        W = max(900, 90 * (span + 1))
+        X0, ROW_H, TOP = 170, 54, 40
+        cited = self.db.cited_by_counts()
+        pen_grid = QPen(QColor("#e0e4e8"), 1, Qt.DashLine)
+        for yr in range(y0, y1 + 1):
+            x = X0 + (yr - y0) / span * (W - X0 - 40)
+            self.scene.addLine(x, TOP - 10, x, TOP + ROW_H * len(rows), pen_grid)
+            t = self.scene.addText(str(yr))
+            t.setDefaultTextColor(QColor("#607d8b"))
+            t.setPos(x - 16, TOP - 34)
+        nodes: dict[int, _Node] = {}
+        import collections
+        slot_used: dict[tuple[int, int], int] = collections.defaultdict(int)
+        for r, name in enumerate(rows):
+            y = TOP + ROW_H * r + ROW_H / 2
+            self.scene.addLine(X0 - 10, y, W, y, QPen(QColor("#eceff1"), 1))
+            lab = self.scene.addText(name[:24])
+            lab.setDefaultTextColor(QColor("#37474f"))
+            lab.setPos(8, y - 10)
+            for p in papers:
+                if name not in row_of(p):
+                    continue
+                k = slot_used[(r, p.year)]
+                slot_used[(r, p.year)] += 1
+                x = X0 + (p.year - y0) / span * (W - X0 - 40) + (k % 4) * 14
+                yy = y + ((k // 4) % 3 - 1) * 13
+                rad = 6 + 2.5 * min(cited.get(p.id, 0), 6)
+                node = _Node(p.id, p.title, rad, STATUS_COLORS[p.status], self)
+                node.label.setVisible(False)
+                node.important = False
+                node.setFlag(QGraphicsItem.ItemIsMovable, False)
+                node.setPos(x, yy)
+                if p.id == self.focus_id:
+                    node.setPen(QPen(QColor("#2f6fdb"), 3))
+                self.scene.addItem(node)
+                nodes.setdefault(p.id, node)
+        for l in self.db.all_links():
+            if l["relation"] == "cites" and l["from_id"] in nodes and l["to_id"] in nodes:
+                e = _Edge(nodes[l["from_id"]], nodes[l["to_id"]], "cites", bool(l["auto"]))
+                e.setOpacity(0.35)
+                self.scene.addItem(e)
+        self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-20, -20, 40, 20))
+        self.view.resetTransform()
+        self.view.fitInView(self.scene.sceneRect(), Qt.KeepAspectRatio)
+        if self.view.transform().m11() > 1.3:
+            self.view.resetTransform()
+            self.view.scale(1.3, 1.3)
 
     def _force_layout(self, nodes: dict[int, _Node], links: list[dict], iters: int = 250):
         ids = list(nodes)

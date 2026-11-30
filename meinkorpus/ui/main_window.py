@@ -216,6 +216,7 @@ class MainWindow(QMainWindow):
         self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
         self.a_exp_bibl = act("Formatted bibliography (HTML / text)…", self._export_bibliography)
         self.a_copy_bibl = act("Copy formatted bibliography", self._copy_bibliography, "Ctrl+Shift+C", "Formatted references of the selection in the chosen style → paste into Word")
+        self.a_location = act("Library location (sync folder / USB)…", self._location, tip="Keep the library in a synced or external folder to use it on two PCs")
         self.a_folder = act("Open library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
         self.a_find = act("Find", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F")
         self.a_readmode = act("Read mode", self.toggle_read_mode, "F11", "Hide library and table: PDF left, notes right (F11 toggles back)")
@@ -265,6 +266,7 @@ class MainWindow(QMainWindow):
         f.addMenu(exp_btn)
         f.addSeparator()
         f.addAction(self.a_folder)
+        f.addAction(self.a_location)
         f.addSeparator()
         f.addAction(self.a_quit)
         p = m.addMenu("&Paper")
@@ -783,6 +785,13 @@ class MainWindow(QMainWindow):
         st = references.stats(self.db)
         self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
         self.right.setCurrentWidget(self.cites)
+
+    def _location(self):
+        from meinkorpus.ui.location_dialog import LocationDialog
+        d = LocationDialog(self)
+        d.exec()
+        if d.changed:
+            self._status("Library location changed — restart MeinKorpus to use it.")
 
     def _show_picker(self):
         if not hasattr(self, "_picker"):
