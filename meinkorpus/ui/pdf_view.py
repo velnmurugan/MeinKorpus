@@ -34,6 +34,32 @@ class Annot:
     rects: list = field(default_factory=list)   # [[x,y,w,h], ...] points
 
 
+def fix_pdf_text(t: str) -> str:
+    """Some PDFs make QtPdf return text as UTF-16 byte pairs packed into one character each ('洀攀渀琀' for 'ment').
+    Detect that pattern and unpack it; real CJK text is left alone."""
+    if not t:
+        return t
+    cand = [c for c in t if not c.isspace()]
+    if not cand:
+        return t
+
+    def packed(c: str) -> bool:
+        o = ord(c)
+        return 0x2000 <= o <= 0x7EFF and 0x20 <= (o >> 8) <= 0x7E and (o & 0xFF) <= 0x7E
+    if sum(packed(c) for c in cand) / len(cand) < 0.6:
+        return t
+    out = []
+    for c in t:
+        if packed(c):
+            o = ord(c)
+            out.append(chr(o >> 8))
+            if o & 0xFF:
+                out.append(chr(o & 0xFF))
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 class PdfView(QAbstractScrollArea):
     page_changed = Signal(int)
     selection_changed = Signal(str)                 # selected text ('' when none)
@@ -292,7 +318,7 @@ class PdfView(QAbstractScrollArea):
     def _update_selection(self, page: int, a: QPointF, b: QPointF):
         sel = self.doc.getSelection(page, a, b)
         if sel.isValid():
-            self._sel_page, self._sel_polys, self._sel_text = page, sel.bounds(), sel.text()
+            self._sel_page, self._sel_polys, self._sel_text = page, sel.bounds(), fix_pdf_text(sel.text())
         else:
             self._sel_page, self._sel_polys, self._sel_text = page, [], ""
         self.selection_changed.emit(self._sel_text)

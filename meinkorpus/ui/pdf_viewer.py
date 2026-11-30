@@ -386,11 +386,18 @@ class PdfViewer(QWidget):
     def _new_note(self, page: int, x: float, y: float) -> None:
         if not self.paper:
             return
-        dlg = _AnnotDialog(f"Sticky note on page {page + 1}", "", "", self)
-        dlg.text.setPlaceholderText("Your note…")
-        if dlg.exec() != QDialog.Accepted or not dlg.text.toPlainText().strip():
+        sel = " ".join(self.view.selected_text().split()) if self.view._sel_page in (page, None) else ""
+        dlg = _AnnotDialog(f"Sticky note on page {page + 1}", sel, "", self)
+        dlg.text.setPlaceholderText("The passage this note refers to (optional — select text in the PDF before clicking to fill it in)")
+        dlg.comment.setPlaceholderText("Your comment / thought about this passage…")
+        if sel:
+            dlg.comment.setFocus()
+        if dlg.exec() != QDialog.Accepted:
             return
-        self.db.add_highlight(self.paper.id, page, dlg.text.toPlainText().strip(), comment=dlg.comment.toPlainText().strip(),
+        passage, comment = dlg.text.toPlainText().strip(), dlg.comment.toPlainText().strip()
+        if not passage and not comment:
+            return
+        self.db.add_highlight(self.paper.id, page, passage, comment=comment,
                               color="#a5d8ff", kind="note", rects=[[round(x, 2), round(y, 2), 0, 0]])
         self.reload_highlights()
         self.a_select.trigger()
