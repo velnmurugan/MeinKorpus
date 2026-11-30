@@ -19,7 +19,7 @@ def main() -> int:
     app.setStyleSheet(QSS)
     db = Database()
     win = MainWindow(db)
-    win.show()
+    win.showMaximized()
     return app.exec()
 
 
