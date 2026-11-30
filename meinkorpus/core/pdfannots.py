@@ -153,6 +153,16 @@ def export_into(db: Database, paper_id: int, src: Path, dest: Path, author: str 
                 NameObject("/CA"): FloatObject(0.5), NameObject("/F"): FloatObject(4),
                 NameObject("/T"): TextStringObject(author), NameObject("/Contents"): TextStringObject(contents),
             }
+        elif h["kind"] == "text" and h["rects"]:
+            x, y, w, hh = (list(h["rects"][0]) + [190, 30])[:4]
+            w, hh = (w or 190), (hh or 30)
+            annot = {
+                NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/FreeText"),
+                NameObject("/Rect"): ArrayObject([FloatObject(x), FloatObject(ph - y - hh), FloatObject(x + w), FloatObject(ph - y)]),
+                NameObject("/DA"): TextStringObject("/Helv 9.5 Tf 0 g"), NameObject("/F"): FloatObject(4),
+                NameObject("/C"): ArrayObject([FloatObject(c) for c in color]),
+                NameObject("/T"): TextStringObject(author), NameObject("/Contents"): TextStringObject(h["text"]),
+            }
         elif h["rects"]:
             x, y = h["rects"][0][0], h["rects"][0][1]
             annot = {

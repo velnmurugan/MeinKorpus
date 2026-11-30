@@ -39,14 +39,57 @@ class Result:
     task: str = ""
     scope: str = ""
     rewritten: str = ""        # standalone form of a follow-up question (empty if unchanged)
+    sentences: list | None = None   # support check computed in the worker (German mode: by embeddings)
 
 
 def _system(cfg: AIConfig) -> str:
+    from meinkorpus.core import i18n
+    out = SYSTEM
     prof = (getattr(cfg, "profile", "") or "").strip()
-    if not prof:
-        return SYSTEM
-    return (SYSTEM + " About the reader (use this only to choose emphasis, examples and what counts as relevant; it is "
-            "never a source of facts and must not be cited): " + prof[:400])
+    if prof:
+        out += (" About the reader (use this only to choose emphasis, examples and what counts as relevant; it is "
+                "never a source of facts and must not be cited): " + prof[:400])
+    return out + i18n.ai_instruction(getattr(cfg, "language", "en"))
+
+
+def _strip_think(t: str) -> str:
+    import re as _re
+    return _re.sub(r"<think>.*?</think>", "", t or "", flags=_re.S).strip()
+
+
+def search_query(client: OllamaClient, cfg: AIConfig, text: str) -> str:
+    """Query used for retrieval. In German mode the question is also translated to English, because the papers'
+    wording (and therefore the keyword part of the search) is usually English."""
+    if getattr(cfg, "language", "en") != "de":
+        return text
+    try:
+        en = _strip_think(client.chat(cfg.gen_model, [
+            {"role": "system", "content": "Translate the user's text into English. Output only the translation, one line."},
+            {"role": "user", "content": text}], num_ctx=2048, temperature=0.0))
+        en = en.splitlines()[0].strip().strip('"') if en else ""
+    except Exception:  # noqa: BLE001
+        en = ""
+    return f"{en} {text}".strip() if en and len(en) < 600 else text
+
+
+def embed_fn(client: OllamaClient, cfg: AIConfig):
+    """Embedding function for the cross-lingual support check (German answer vs. English passage)."""
+    if getattr(cfg, "language", "en") != "de":
+        return None
+    return lambda texts: client.embed(cfg.embed_model, texts)
+
+
+def _check(db: Database, client: OllamaClient, cfg: AIConfig, text: str, chunks: list[Chunk]):
+    emb = embed_fn(client, cfg)
+    if emb is None:
+        return None
+    try:
+        from meinkorpus.ai import verify
+        keys = {c.paper_id: db.get_paper(c.paper_id).bibkey for c in chunks}
+        text = verify.repair_citations(text, chunks, keys)
+        return verify.check(text, chunks, keys, embed=emb)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _passages(chunks: list[Chunk], db: Database, with_key: bool) -> str:
@@ -113,6 +156,7 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
         if rq.strip().lower() != question.strip().lower():
             rewritten, retrieval_q = rq, rq
     multi = len(paper_ids) > 1
+    retrieval_q = search_query(client, cfg, retrieval_q)
     chunks = index.search(db, client, retrieval_q, cfg.embed_model, paper_ids, top_k=cfg.top_k * (2 if multi else 1),
                           per_paper_cap=3 if multi else None)
     if not chunks:
@@ -135,7 +179,7 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)
-    return Result(text, chunks, task="ask", scope=question, rewritten=rewritten)
+    return Result(text, chunks, task="ask", scope=question, rewritten=rewritten, sentences=_check(db, client, cfg, text, chunks))
 
 
 # ------------------------------------------------------------- claim check
@@ -144,10 +188,13 @@ def claim_check(db: Database, client: OllamaClient, cfg: AIConfig, claim: str, p
     for pid in paper_ids:
         library.ensure_text(db, pid)
     index.ensure_indexed(db, client, paper_ids, cfg.embed_model, cfg.chunk_tokens, progress)
-    chunks = index.search(db, client, claim, cfg.embed_model, paper_ids, top_k=4 * len(paper_ids), per_paper_cap=4)
+    many = len(paper_ids) > 4
+    chunks = index.search(db, client, search_query(client, cfg, claim), cfg.embed_model, paper_ids,
+                          top_k=min(4 * len(paper_ids), 14), per_paper_cap=2 if many else 4, anchors=not many)
     if not chunks:
         return Result("No indexed text available.", task="claim")
-    keys = ", ".join(f"@{db.get_paper(p).bibkey}" for p in paper_ids)
+    shown = list(dict.fromkeys(c.paper_id for c in chunks))            # only papers that have a relevant passage
+    keys = ", ".join(f"@{db.get_paper(p).bibkey}" for p in shown)
     prompt = (
         f"Claim: \"{claim}\"\n\nFor EACH of these papers ({keys}) decide, from the passages only, whether it "
         "SUPPORTS, CONTRADICTS, PARTIALLY SUPPORTS or DOES NOT ADDRESS the claim. Output one block per paper:\n"

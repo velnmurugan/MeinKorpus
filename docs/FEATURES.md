@@ -8,6 +8,30 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
+## New in v0.12
+
+**✨ marks everything the local model produced or will produce** — buttons, the AI tab, answers, drafts and AI-filled fields. A value that starts with ✨ has not been checked by you yet; delete the symbol once you have.
+
+**Language (View → Language → English / Deutsch).** In German mode the interface is German (restart to apply it everywhere) and the model answers in German even when the papers are English. Questions asked in German are translated to English for the search, quotations and technical terms stay in the original language. Not every label is translated yet; untranslated ones stay English.
+
+**Tools menu**
+
+| Tool | What it does |
+|---|---|
+| ✨ Find a source / check my draft (Ctrl+Shift+F) | Paste a sentence or paragraph. For each sentence: passages in your library that support it, with paper, page and the supporting sentence; sentences without support are flagged. Also shows leads from the reference lists of your papers. Copy `[@key, p. N]` for your text. Library only, nothing online. |
+| ✨ Claim map | For a claim you type: which papers support, contradict or qualify it, with the decisive sentence and page. Can be saved as a claim in the collection. |
+| ✨ Gap finder | Limitations and future-work statements of a set of papers, with page, grouped into themes. |
+| ✨ Fill key points | Fills the empty Key-points fields of the selected papers, each with `[p. N]`. Also a button in Details → Key points. |
+| Concept glossary | All highlights of type Concept, grouped by term (no AI). |
+| Weekly digest | Reading sessions, new highlights, dated notes, open tasks of the last N days as Markdown / Word (no AI). |
+| Compare two papers | Two PDFs side by side with metadata and key points; differing rows tinted. |
+
+**Details → Info: ✨ Fill with AI** fills or corrects title, authors, year and abstract of this one paper from its first page; changed fields are tinted violet; *Undo AI fill* restores the previous values.
+
+**Text box (T) in read mode.** Click on the page and type; the text is drawn on the page, listed under Highlights, and written into the PDF as a FreeText annotation by *Export PDF with annotations*. Double-click to edit.
+
+Limits: the AI tools make one model call per paper or sentence (seconds each on a GPU); their verdicts are suggestions — open the page and check.
+
 ## Features (v0.11)
 
 ### New in v0.11

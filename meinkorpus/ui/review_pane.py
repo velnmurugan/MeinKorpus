@@ -134,7 +134,7 @@ class ReviewPane(QWidget):
         self.stage_filter.addItem("All", "")
         self.stage_filter.currentIndexChanged.connect(lambda _: self._reload_screening())
         top.addWidget(self.stage_filter)
-        self.b_ai = QPushButton("AI: suggest for all in list")
+        self.b_ai = QPushButton("✨ AI: suggest for all in list")
         self.b_ai.setToolTip("Local model reads title + abstract against your criteria and proposes include / exclude / unsure with a reason. "
                              "Suggestions only — nothing is decided for you.")
         self.b_ai.clicked.connect(self._ai_screen)
@@ -232,7 +232,7 @@ class ReviewPane(QWidget):
         ai = ""
         if r and r["ai_verdict"]:
             col = {"include": "#2e7d32", "exclude": "#c62828", "unsure": "#ef6c00"}[r["ai_verdict"]]
-            ai = f"<p><b style='color:{col}'>AI suggestion: {r['ai_verdict']}</b> — {r['ai_reason']} <span style='color:#888'>(suggestion only)</span></p>"
+            ai = f"<p><b style='color:{col}'>✨ AI suggestion: {r['ai_verdict']}</b> — {r['ai_reason']} <span style='color:#888'>(suggestion only)</span></p>"
         dec = ""
         if r and r["decided_at"]:
             dec = f"<p style='color:#607d8b'>Decision: {review.STAGE_LABELS[r['stage']]}" + (f" — {r['reason']}" if r["reason"] else "") + f" ({r['decided_at'][:16].replace('T', ' ')})" + (f"<br>Note: {r['note']}" if r["note"] else "") + "</p>"

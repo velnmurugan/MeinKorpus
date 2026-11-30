@@ -133,7 +133,7 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.details, "Details")
         self.right.addTab(self.viewer.notes_box, "Notes")
         self.right.addTab(self.viewer.hl_box, "Highlights")
-        self.right.addTab(self.ai, "AI")
+        self.right.addTab(self.ai, "✨ AI")
         self.right.addTab(self.graph, "Graph")
         self.right.addTab(self.cites, "Citations")
         self.right.addTab(self.collection, "Collection")
@@ -241,6 +241,13 @@ class MainWindow(QMainWindow):
         self.a_redetect = act("Fix details of selected papers (title, authors, year)…", self._redetect_meta, tip="Read title, authors and year again from the first page — with the local AI model if enabled — and review the changes")
         self.a_picker = act("Citation picker (cite in any program)", self._show_picker, "Ctrl+Shift+C", tip="Always-on-top window: search, Enter copies/pastes the citation. Global hotkey Ctrl+Alt+C on Windows.")
         self.a_bibliography = act("Build bibliography for a document…", self._bibliography, tip="Replace [@key] markers in a .docx/.md/.tex with formatted citations and append the reference list")
+        self.a_t_source = act("✨ Find a source / check my draft…", self._tool_source, "Ctrl+Shift+F", "Paste a sentence or paragraph: the local model finds passages in your library that support each sentence")
+        self.a_t_keypoints = act("✨ Fill key points with AI (selected papers)…", self._tool_keypoints, tip="The local model fills the empty Key-points fields of the selected papers, each with its page")
+        self.a_t_gaps = act("✨ Gap finder (limitations and future work)…", self._tool_gaps, tip="Limitations and future-work statements of a set of papers, grouped into themes")
+        self.a_t_claim = act("✨ Claim map: who supports / contradicts…", self._tool_claim, tip="For a claim you type: which papers support, contradict or qualify it, with the decisive sentence")
+        self.a_t_glossary = act("Concept glossary…", self._tool_glossary, tip="All passages you highlighted as Concept, grouped by term")
+        self.a_t_digest = act("Weekly digest…", self._tool_digest, tip="What you read, highlighted and noted in the last days — for supervisor meetings")
+        self.a_t_compare = act("Compare two papers side by side…", self._tool_compare, tip="Two PDFs next to each other with their key points")
         self.a_batch = act("Edit selected papers…", self._batch_edit, "Ctrl+E", tip="Change status, tags, priority, rating, year, venue for all selected papers at once")
         self.a_lookup_on = act("Allow online metadata lookup (Crossref / OpenAlex)", self._toggle_lookup, tip="OFF by default. When on, 'Look up metadata online' sends only the DOI or title of the chosen paper to api.crossref.org / api.openalex.org.")
         self.a_lookup_on.setCheckable(True)
@@ -300,6 +307,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
+        self._tools_actions = (self.a_t_source, self.a_t_claim, self.a_t_gaps, self.a_t_keypoints, None, self.a_t_glossary, self.a_t_digest, self.a_t_compare)
         for a in (self.a_import, self.a_import_dir, self.a_import_refs, self.a_match, self.a_new_ref, None, self.a_new_list, self.a_new_smart):
             f.addSeparator() if a is None else f.addAction(a)
         f.addSeparator()
@@ -341,6 +349,16 @@ class MainWindow(QMainWindow):
         v = m.addMenu("&View")
         v.addAction(self.a_find)
         v.addAction(self.a_readmode)
+        t = m.addMenu("&Tools")
+        for a in self._tools_actions:
+            t.addSeparator() if a is None else t.addAction(a)
+        from meinkorpus.core import i18n as _i18n
+        lang_menu = v.addMenu("Language")
+        for code, label in _i18n.LANGS.items():
+            la = QAction(label + ("  — AI answers and interface in German" if code == "de" else "  — AI answers and interface in English"), self, checkable=True)
+            la.setChecked(_i18n.language() == code)
+            la.triggered.connect(lambda _=False, c=code: self._set_language(c))
+            lang_menu.addAction(la)
         v.addSeparator()
         for a in (self.a_layout_browse, self.a_layout_read, self.a_layout_write, self.a_split_left, self.a_split_right, self.a_toggle_table, self.a_close_reader):
             v.addAction(a)
@@ -917,6 +935,138 @@ class MainWindow(QMainWindow):
         d.exec()
         if d.changed:
             self._status("Library location changed — restart MeinKorpus to use it.")
+
+    # ------------------------------------------------------------------ tools
+    def _tool_ids(self) -> list[int]:
+        sel = [p.id for p in self.table.selected_papers() if p.file_path]
+        return sel if len(sel) > 1 else []
+
+    def _keep(self, dlg):
+        """Tools are non-modal windows: keep a reference so they stay alive, and let them open pages."""
+        if not hasattr(self, "_tool_windows"):
+            self._tool_windows = []
+        self._tool_windows = [d for d in self._tool_windows if d.isVisible()] + [dlg]
+        if hasattr(dlg, "open_page"):
+            dlg.open_page.connect(self._open_page)
+        from meinkorpus.core import i18n
+        i18n.translate_widget(dlg)
+        dlg.show()
+        dlg.raise_()
+
+    def _tool_source(self):
+        from meinkorpus.ui.tools import FindSourceDialog
+        self._keep(FindSourceDialog(self.db, self.collection.list_id if self.sidebar.current_selection()[0] == "list" else None, self))
+
+    def _tool_gaps(self):
+        from meinkorpus.ui.tools import GapDialog
+        lid = self.collection.list_id if self.sidebar.current_selection()[0] == "list" else None
+        d = GapDialog(self.db, lid, self._tool_ids(), self)
+        if lid is not None:
+            d.insert_requested.connect(lambda md: (self._show_right(True), self.right.setCurrentWidget(self.collection),
+                                                   self.collection.tabs.setCurrentIndex(0), self.collection.notes.edit.insert_at_cursor("\n" + md + "\n")))
+        self._keep(d)
+
+    def _tool_claim(self):
+        from meinkorpus.ui.tools import ClaimMapDialog
+        lid = self.collection.list_id if self.sidebar.current_selection()[0] == "list" else None
+        d = ClaimMapDialog(self.db, lid, self._tool_ids(), self)
+        d.saved.connect(lambda: self.collection.load(self.collection.list_id) if self.collection.list_id is not None else None)
+        self._keep(d)
+
+    def _tool_keypoints(self):
+        sel = [p for p in (self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])) if p and p.file_path]
+        if not sel:
+            QMessageBox.information(self, "✨ Key points", "Select one or more papers with a PDF first.")
+            return
+        from meinkorpus.ui.job import JobRunner, ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        if len(sel) > 1 and QMessageBox.question(self, "✨ Key points", f"Fill the empty key-points fields of {len(sel)} papers with the local model?\n"
+                                                 f"About 20–60 s per paper; existing entries are kept.") != QMessageBox.Yes:
+            return
+        self.details.flush()
+        ids = [p.id for p in sel]
+        dlg = QProgressDialog("✨ Reading…", "Stop", 0, 0, self)
+        dlg.setWindowTitle("✨ Key points")
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        runner = JobRunner(self.db, self)
+        self._kp_runner = runner
+
+        def work(db, report, cancelled):
+            from meinkorpus.ai import research
+            n = 0
+            for i, pid in enumerate(ids):
+                if cancelled():
+                    break
+                report(f"paper {i + 1}/{len(ids)}")
+                try:
+                    n += 1 if research.key_points(db, client, cfg, pid, report) else 0
+                except Exception as e:  # noqa: BLE001
+                    report(f"paper {i + 1}: {e}")
+            return n
+
+        def done(n):
+            dlg.close()
+            self._refresh_all(keep_id=ids[0])
+            cur = self.table.current_paper()
+            if cur:
+                self.details.load(self.db.get_paper(cur.id))
+            self._status(f"✨ Key points filled for {n} of {len(ids)} paper(s) — values start with ✨ until you have checked them.")
+        dlg.canceled.connect(runner.cancel)
+        runner.start(work, done, dlg.setLabelText, lambda msg: (dlg.close(), QMessageBox.warning(self, "✨ Key points", msg)))
+        dlg.show()
+
+    def _tool_glossary(self):
+        from meinkorpus.core import digest
+        from meinkorpus.ui.tools import ReportDialog
+        md, n, loose = digest.glossary(self.db)
+        d = ReportDialog(self.db, "Concept glossary", f"{n} term(s) from your “Concept” highlights (key 3 in read mode); {loose} highlight(s) have no term yet. "
+                         "To name a term, write it (1–4 words) into the comment of the highlight.", self, ai=False)
+        d.default_name = "glossary.md"
+        d.show_md(md)
+        self._keep(d)
+
+    def _tool_digest(self):
+        from meinkorpus.core import digest
+        from meinkorpus.ui.tools import ReportDialog
+        days, ok = QInputDialog.getInt(self, "Weekly digest", "Cover the last … days:", 7, 1, 120)
+        if not ok:
+            return
+        self.details.flush()
+        self.viewer.rich.flush()
+        d = ReportDialog(self.db, "Reading digest", f"What you read, highlighted and noted in the last {days} days, plus open tasks — "
+                         "save it as Word or Markdown for your supervisor meeting.", self, ai=False)
+        d.default_name = "reading_digest.md"
+        d.show_md(digest.weekly(self.db, days))
+        self._keep(d)
+
+    def _tool_compare(self):
+        sel = [p for p in self.table.selected_papers() if p.file_path]
+        if len(sel) != 2:
+            from meinkorpus.ui.paper_picker import PaperPickerDialog
+            pk = PaperPickerDialog(self.db, "Compare: tick exactly two papers", [p.id for p in sel][:2], pdf_only=True,
+                                   hint="Tick exactly two papers with a PDF.", parent=self)
+            if pk.exec() != PaperPickerDialog.Accepted:
+                return
+            ids = pk.ids()
+            if len(ids) != 2:
+                QMessageBox.information(self, "Compare", "Please tick exactly two papers.")
+                return
+        else:
+            ids = [sel[0].id, sel[1].id]
+        from meinkorpus.ui.tools import CompareDialog
+        self._keep(CompareDialog(self.db, ids[0], ids[1], self))
+
+    def _set_language(self, code: str):
+        from meinkorpus.core import i18n
+        i18n.save(self.db, code)
+        QMessageBox.information(self, "Language / Sprache",
+                                "AI answers are in German from now on. The interface switches to German after a restart of MeinKorpus."
+                                if code == "de" else
+                                "AI answers are in English from now on. The interface switches to English after a restart of MeinKorpus.")
 
     def _show_picker(self):
         if not hasattr(self, "_picker"):

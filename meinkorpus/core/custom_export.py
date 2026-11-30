@@ -92,7 +92,7 @@ def build_records(db: Database, papers: list[Paper], content: set[str], style: s
         if "highlights" in content or "comments" in content:
             items = []
             for h in db.highlights_of(p.id):
-                is_note = h["kind"] == "note"
+                is_note = h["kind"] in ("note", "text")
                 has_comment = bool((h.get("comment") or "").strip())
                 if is_note and "comments" not in content:
                     continue

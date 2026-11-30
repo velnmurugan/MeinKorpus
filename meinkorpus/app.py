@@ -18,7 +18,11 @@ def main() -> int:
     app.setOrganizationName(APP_NAME)
     app.setStyleSheet(QSS)
     db = Database()
+    from meinkorpus.core import i18n
+    i18n.load(db)
+    i18n.install(app)
     win = MainWindow(db)
+    i18n.translate_widget(win)
     win.showMaximized()
     return app.exec()
 

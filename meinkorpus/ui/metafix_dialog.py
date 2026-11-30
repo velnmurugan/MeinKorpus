@@ -63,7 +63,7 @@ class MetaFixDialog(QDialog):
         row = QHBoxLayout()
         from meinkorpus.ai.config import AIConfig
         self.cfg = AIConfig.load(db)
-        self.use_ai = QCheckBox(f"Use the local AI model ({self.cfg.gen_model}) — slower (a few seconds per paper), handles difficult layouts")
+        self.use_ai = QCheckBox(f"✨ Use the local AI model ({self.cfg.gen_model}) — slower (a few seconds per paper), handles difficult layouts")
         self.use_ai.setEnabled(self.cfg.enabled)
         self.use_ai.setChecked(self.cfg.enabled)
         if not self.cfg.enabled:

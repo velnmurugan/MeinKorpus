@@ -30,6 +30,7 @@ class AIConfig:
     temperature: float = 0.2
     chunk_tokens: int = 350
     top_k: int = 6
+    language: str = "en"       # answer language: en | de (interface language setting)
     profile: str = ""          # a few words about the reader / project, added to the system prompt (max 400 chars)
 
     @classmethod
@@ -44,6 +45,7 @@ class AIConfig:
         c.temperature = float(db.get_setting("ai_temperature", str(c.temperature)))
         c.top_k = int(db.get_setting("ai_top_k", str(c.top_k)))
         c.profile = (db.get_setting("ai_profile", "") or "")[:400]
+        c.language = db.get_setting("language", "en") or "en"
         return c
 
     def save(self, db: Database) -> None:

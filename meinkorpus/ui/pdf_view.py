@@ -65,10 +65,13 @@ class PdfView(QAbstractScrollArea):
     selection_changed = Signal(str)                 # selected text ('' when none)
     highlight_requested = Signal(int, str, list)    # page, text, rects  -> caller stores
     note_requested = Signal(int, float, float)      # page, x, y -> caller opens dialog
+    text_requested = Signal(int, float, float)      # page, x, y -> caller asks for the text of a text box
     annot_clicked = Signal(int)                     # annot id
     zoom_changed = Signal(float)
 
-    TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_NOTE = "select", "highlight", "note"
+    TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_NOTE, TOOL_TEXT = "select", "highlight", "note", "text"
+    TEXT_BOX_W = 190.0          # width of a text box in PDF points
+    TEXT_BOX_PT = 9.5           # font size in PDF points
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -281,6 +284,26 @@ class PdfView(QAbstractScrollArea):
                 p.setPen(QPen(QColor(a.color).darker(130), 1) if a.id == self.selected_annot else Qt.NoPen)
                 for rc in a.rects:
                     p.drawRect(self._rect_px(page, rc))
+            elif a.kind == "text":      # text box written onto the page
+                if not a.rects:
+                    continue
+                x, y, w = a.rects[0][0], a.rects[0][1], (a.rects[0][2] or self.TEXT_BOX_W)
+                sc = self._scale()
+                tl = self.from_page_pt(page, QPointF(x, y))
+                f = QFont()
+                f.setPixelSize(max(6, int(self.TEXT_BOX_PT * sc)))
+                p.setFont(f)
+                pad = 3 * sc
+                box = QRectF(tl.x(), tl.y(), w * sc, 10000)
+                need = p.boundingRect(box.adjusted(pad, pad, -pad, 0), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, a.text)
+                frame = QRectF(tl.x(), tl.y(), w * sc, need.height() + 2 * pad)
+                bg = QColor(a.color)
+                bg.setAlpha(235)
+                p.setBrush(bg)
+                p.setPen(QPen(QColor("#2f6fdb") if a.id == self.selected_annot else QColor(a.color).darker(140), 1.2))
+                p.drawRect(frame)
+                p.setPen(QColor("#1a1a1a"))
+                p.drawText(frame.adjusted(pad, pad, -pad, -pad), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, a.text)
             else:  # note icon
                 if not a.rects:
                     continue
@@ -349,7 +372,7 @@ class PdfView(QAbstractScrollArea):
     def set_tool(self, tool: str):
         self.tool = tool
         self.viewport().setCursor({self.TOOL_SELECT: Qt.IBeamCursor, self.TOOL_HIGHLIGHT: Qt.CrossCursor,
-                                   self.TOOL_NOTE: Qt.PointingHandCursor}[tool])
+                                   self.TOOL_NOTE: Qt.PointingHandCursor, self.TOOL_TEXT: Qt.CrossCursor}[tool])
 
     def _annot_at(self, page: int, pt: QPointF) -> Annot | None:
         sc = self._scale()
@@ -375,6 +398,9 @@ class PdfView(QAbstractScrollArea):
         pt = self.to_page_pt(page, e.position().toPoint())
         if self.tool == self.TOOL_NOTE:
             self.note_requested.emit(page, pt.x(), pt.y())
+            return
+        if self.tool == self.TOOL_TEXT:
+            self.text_requested.emit(page, pt.x(), pt.y())
             return
         hit = self._annot_at(page, pt)
         if hit and self.tool == self.TOOL_SELECT:

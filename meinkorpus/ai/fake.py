@@ -45,7 +45,26 @@ class FakeClient:
         self.calls.append({"model": model, "prompt": prompt})
         # echo the first passage with its citation so verification has something to match
         m = re.search(r"PASSAGE (\[[^\]]+\])\n(.+?)(?:\n\n|\Z)", prompt, re.S)
-        if "Extract its bibliographic details" in prompt:
+        if "For EACH passage output exactly one line" in prompt:
+            first = re.search(r"PASSAGE 1:\n(.+?)(?:\n\n|\Z)", prompt, re.S)
+            sent = (first.group(1).split(". ")[0] if first else "").strip()
+            text = f'1 | SUPPORTS | same statement | "{sent}"\n2 | NO | unrelated | -'
+        elif "Fill this reading form" in prompt:
+            names = re.findall(r"^- (.+)$", prompt.split("Fields:")[1].split("Reply with")[0], re.M)
+            text = "{" + ", ".join('"%s": {"text": "Stated in the paper.", "page": 1}' % n for n in names[:3]) + "}"
+        elif "list the limitations and the future-work" in prompt:
+            pg = re.search(r"PASSAGE \[p\. (\d+)\]", prompt)
+            text = f"- L | Small sample from one course | p. {pg.group(1) if pg else 1}\n- F | Replicate with other populations | p. {pg.group(1) if pg else 1}"
+        elif "Group them into 4–8 themes" in prompt:
+            n = len(re.findall(r"^\d+\. ", prompt, re.M))
+            text = "THEME: Generalisability | " + ", ".join(str(i + 1) for i in range(n))
+        elif "Decide the paper's position on the claim" in prompt:
+            first = re.search(r"PASSAGE 1:\n(.+?)(?:\n\n|\Z)", prompt, re.S)
+            sent = (first.group(1).split(". ")[0] if first else "").strip()
+            text = f'VERDICT: SUPPORTS\nPASSAGE: 1\nWHY: It reports this.\nQUOTE: "{sent}"'
+        elif "Translate the user's text into English" in str(messages[0].get("content", "")):
+            text = prompt
+        elif "Extract its bibliographic details" in prompt:
             import re as _re
             page = prompt.split("FIRST PAGE:\n", 1)[-1]
             lines = [l.strip() for l in page.splitlines() if l.strip()]

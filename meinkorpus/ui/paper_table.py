@@ -42,7 +42,8 @@ class PaperModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
-            return COLS[section]
+            from meinkorpus.core.i18n import tr
+            return tr(COLS[section])
         return None
 
     def paper_at(self, row: int) -> Paper:
@@ -68,7 +69,8 @@ class PaperModel(QAbstractTableModel):
             if c == C_VENUE:
                 return p.venue
             if c == C_STATUS:
-                return STATUS_LABELS[p.status]
+                from meinkorpus.core.i18n import tr
+                return tr(STATUS_LABELS[p.status])
             if c == C_PRIO:
                 return PRIORITY_LABELS.get(p.priority, "")
             if c == C_RATING:

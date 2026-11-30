@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from meinkorpus.core.db import FACETS, PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
@@ -90,6 +90,22 @@ class DetailPane(QWidget):
         self.bibkey.setPlaceholderText("citation key for @-citations and BibTeX")
         self.bibkey.editingFinished.connect(self._save_bibkey)
 
+        ai_row = QHBoxLayout()
+        self.b_ai_fill = QPushButton("✨ Fill with AI")
+        self.b_ai_fill.setToolTip("Read the first page with the local model and fill title, authors, year, venue and abstract. "
+                                  "Only values found on the page are accepted; filled fields are marked ✨ until you edit them.")
+        self.b_ai_fill.clicked.connect(self._ai_fill)
+        self.b_ai_undo = QPushButton("Undo AI fill")
+        self.b_ai_undo.setEnabled(False)
+        self.b_ai_undo.clicked.connect(self._ai_undo)
+        self.ai_fill_status = QLabel("")
+        self.ai_fill_status.setObjectName("muted")
+        self.ai_fill_status.setWordWrap(True)
+        ai_row.addWidget(self.b_ai_fill)
+        ai_row.addWidget(self.b_ai_undo)
+        ai_row.addWidget(self.ai_fill_status, 1)
+        form.addRow("", ai_row)
+        self._ai_old: dict | None = None
         form.addRow("Title", self.title)
         form.addRow("Authors", self.authors)
         row = QHBoxLayout()
@@ -204,6 +220,138 @@ class DetailPane(QWidget):
         """Compatibility: main window inserts drafts via .notes.insert_at_cursor."""
         return _NotesProxy(self.notes_rich)
 
+    # ----------------------------------------------------------------- AI fill
+    _AI_STYLE = "background:#f3e8ff;"
+
+    def _runner(self):
+        if not hasattr(self, "_job_runner"):
+            from meinkorpus.ui.job import JobRunner
+            self._job_runner = JobRunner(self.db, self)
+        return self._job_runner
+
+    def _ai_fill(self):
+        if not self.paper:
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        self.flush()
+        pid = self.paper.id
+
+        def work(db, report, _cancelled):
+            from meinkorpus.core import metafix, pdfmeta
+            p = db.get_paper(pid)
+            report("reading the first page…")
+            ch = metafix.propose(db, p, client, cfg.gen_model, force=False)
+            if not p.abstract and db.has_text(pid):
+                ab = pdfmeta._guess_abstract("\n".join(db.text_of(pid)[:2]))
+                if ab:
+                    ch["abstract"] = ("", ab)
+            return pid, ch
+        if self._runner().start(work, self._ai_fill_done, self.ai_fill_status.setText, self._ai_fill_failed):
+            self.b_ai_fill.setEnabled(False)
+            self.ai_fill_status.setText("✨ working…")
+
+    def _ai_fill_failed(self, msg: str):
+        self.b_ai_fill.setEnabled(True)
+        self.ai_fill_status.setText(f"failed: {msg}")
+
+    def _ai_fill_done(self, res):
+        self.b_ai_fill.setEnabled(True)
+        pid, ch = res
+        if not self.paper or self.paper.id != pid:
+            return
+        if not ch:
+            self.ai_fill_status.setText("✨ nothing to change — the details already match the first page.")
+            return
+        widgets = {"title": self.title, "authors": self.authors, "year": self.year, "venue": self.venue, "abstract": self.abstract}
+        self._ai_old = {"id": pid}
+        self._loading = True
+        for k, (old, new) in ch.items():
+            w = widgets.get(k)
+            if w is None:
+                continue
+            self._ai_old[k] = old
+            if k in ("title", "abstract"):
+                w.setPlainText(str(new or ""))
+            elif k == "year":
+                w.setValue(int(new or 0))
+            else:
+                w.setText(str(new or ""))
+            w.setStyleSheet(self._AI_STYLE)
+            w.setToolTip(f"✨ filled by the local model — was: {old if old not in (None, '') else '(empty)'}")
+        self._loading = False
+        self.save()
+        self.paper = self.db.get_paper(pid)
+        self.paper_saved.emit(pid)
+        self.b_ai_undo.setEnabled(True)
+        self.ai_fill_status.setText("✨ filled: " + ", ".join(k for k in ch if k in widgets) + " — check them; Undo restores the old values.")
+
+    def _ai_undo(self):
+        old = self._ai_old
+        if not old or not self.paper or self.paper.id != old.get("id"):
+            return
+        self._loading = True
+        if "title" in old:
+            self.title.setPlainText(old["title"] or "")
+        if "authors" in old:
+            self.authors.setText(old["authors"] or "")
+        if "year" in old:
+            self.year.setValue(int(old["year"] or 0))
+        if "venue" in old:
+            self.venue.setText(old["venue"] or "")
+        if "abstract" in old:
+            self.abstract.setPlainText(old["abstract"] or "")
+        self._loading = False
+        self._clear_ai_marks()
+        self.save()
+        self.paper = self.db.get_paper(old["id"])
+        self.paper_saved.emit(old["id"])
+        self.ai_fill_status.setText("restored.")
+
+    def _clear_ai_marks(self):
+        for w in (self.title, self.authors, self.year, self.venue, self.abstract):
+            w.setStyleSheet("")
+            w.setToolTip("")
+        self._ai_old = None
+        self.b_ai_undo.setEnabled(False)
+
+    def _ai_key_points(self):
+        if not self.paper:
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        self.flush()
+        pid = self.paper.id
+
+        def work(db, report, _cancelled):
+            from meinkorpus.ai import research
+            return pid, research.key_points(db, client, cfg, pid, report)
+        if self._runner().start(work, self._ai_kp_done, self._ai_kp_progress, self._ai_kp_failed):
+            self.b_ai_kp.setEnabled(False)
+            self.b_ai_kp.setText("✨ reading…")
+
+    def _ai_kp_progress(self, msg: str):
+        self.b_ai_kp.setToolTip(msg)
+
+    def _ai_kp_failed(self, msg: str):
+        self.b_ai_kp.setEnabled(True)
+        self.b_ai_kp.setText("✨ Fill key points")
+        QMessageBox.warning(self, "✨ Key points", f"The model could not fill the form: {msg}")
+
+    def _ai_kp_done(self, res):
+        self.b_ai_kp.setEnabled(True)
+        self.b_ai_kp.setText("✨ Fill key points")
+        pid, written = res
+        if self.paper and self.paper.id == pid:
+            self.load(self.db.get_paper(pid))
+            self.tabs.setCurrentIndex(3)
+        if not written:
+            QMessageBox.information(self, "✨ Key points", "Nothing was filled: either all fields already have content, or the paper has no readable text.")
+
     def _build_review(self) -> QWidget:
         w = QWidget()
         self.review_lay = QVBoxLayout(w)
@@ -213,6 +361,12 @@ class DetailPane(QWidget):
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         head.addWidget(hint, 1)
+        self.b_ai_kp = QToolButton()
+        self.b_ai_kp.setText("✨ Fill key points")
+        self.b_ai_kp.setToolTip("The local model reads the paper and fills the EMPTY fields, each with its page. "
+                                "Filled values start with ✨ — correct them and remove the mark once you have checked them.")
+        self.b_ai_kp.clicked.connect(self._ai_key_points)
+        head.addWidget(self.b_ai_kp)
         btn = QToolButton()
         btn.setText("Edit fields…")
         btn.clicked.connect(self._edit_fields)
@@ -494,6 +648,9 @@ class DetailPane(QWidget):
         if self._timer.isActive():
             self._timer.stop()
             self.save()
+        if getattr(self, "_ai_old", None) and (paper is None or paper.id != self._ai_old.get("id")):
+            self._clear_ai_marks()
+            self.ai_fill_status.setText("")
         self.paper = paper
         self.setEnabled(paper is not None)
         if not paper:

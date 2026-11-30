@@ -86,6 +86,7 @@ class PdfViewer(QWidget):
         self.view.page_changed.connect(self._on_page)
         self.view.highlight_requested.connect(self._store_highlight)
         self.view.note_requested.connect(self._new_note)
+        self.view.text_requested.connect(self._new_text_box)
         self.view.annot_clicked.connect(self._select_in_list)
         self.view.selection_changed.connect(self._on_selection)
         self.view.zoom_changed.connect(self._on_zoom)
@@ -218,6 +219,12 @@ class PdfViewer(QWidget):
         grp.addAction(self.a_note)
         self.a_note.triggered.connect(lambda _=False: self.view.set_tool(PdfView.TOOL_NOTE))
         tb.addAction(self.a_note)
+        self.a_text = QAction("Text box", self, checkable=True, toolTip="Click on the page and type: the text is written onto the page (T). "
+                                                                        "It is saved into the PDF with Paper → Export PDF with annotations.")
+        self.a_text.setShortcut(QKeySequence("T"))
+        grp.addAction(self.a_text)
+        self.a_text.triggered.connect(lambda _=False: self.view.set_tool(PdfView.TOOL_TEXT))
+        tb.addAction(self.a_text)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.tb2 = QToolBar()
         self.tb2.setMovable(False)
@@ -452,6 +459,31 @@ class PdfViewer(QWidget):
         self._session_hl += 1
         self.reload_highlights()
 
+    @staticmethod
+    def _text_box_height(text: str) -> float:
+        """Approximate height in PDF points (for clicking / exporting); the page painter wraps the text exactly."""
+        from PySide6.QtGui import QFont, QFontMetricsF
+        from PySide6.QtCore import QRectF
+        f = QFont()
+        f.setPixelSize(100)
+        fm = QFontMetricsF(f)
+        w = PdfView.TEXT_BOX_W * 100 / PdfView.TEXT_BOX_PT
+        r = fm.boundingRect(QRectF(0, 0, w - 60, 1e6), int(Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop), text)
+        return round(r.height() * PdfView.TEXT_BOX_PT / 100 + 6, 1)
+
+    def _new_text_box(self, page: int, x: float, y: float) -> None:
+        if not self.paper:
+            return
+        text, ok = QInputDialog.getMultiLineText(self, f"Text box on page {page + 1}", "Text to write on the page:")
+        text = text.strip()
+        if not ok or not text:
+            return
+        self.db.add_highlight(self.paper.id, page, text, color="#fff9c4", kind="text",
+                              rects=[[round(x, 2), round(y, 2), PdfView.TEXT_BOX_W, self._text_box_height(text)]])
+        self._session_hl += 1
+        self.reload_highlights()
+        self.a_select.trigger()
+
     def _new_note(self, page: int, x: float, y: float) -> None:
         if not self.paper:
             return
@@ -480,7 +512,7 @@ class PdfViewer(QWidget):
         self.view.set_annots([Annot(h["id"], h["page"], h["kind"], h["color"], h["text"], h["comment"], h["rects"]) for h in rows])
         self.hl_summary.setText(self._nudge_text(rows))
         for h in rows:
-            icon = "✎ " if h["kind"] == "note" else ""
+            icon = "✎ " if h["kind"] == "note" else ("🅣 " if h["kind"] == "text" else "")
             if h.get("facet") in FACETS:
                 icon += f"[{FACETS[h['facet']][0].split(' /')[0]}] "
             body = h["text"][:160] + ("…" if len(h["text"]) > 160 else "")
@@ -547,6 +579,14 @@ class PdfViewer(QWidget):
         m.exec(self.hl_list.viewport().mapToGlobal(pos))
 
     def _edit_annot(self, h: dict) -> None:
+        if h["kind"] == "text":
+            text, ok = QInputDialog.getMultiLineText(self, "Text box", "Text on the page:", h["text"])
+            if ok and text.strip():
+                rc = (h["rects"] or [[0, 0, PdfView.TEXT_BOX_W, 0]])[0]
+                import json as _json
+                self.db.update_highlight(h["id"], text=text.strip(), rects=_json.dumps([[rc[0], rc[1], rc[2] or PdfView.TEXT_BOX_W, self._text_box_height(text.strip())]]))
+                self.reload_highlights()
+            return
         is_note = h["kind"] == "note"
         dlg = _AnnotDialog("Edit note" if is_note else "Highlight", h["text"], h["comment"], self, text_editable=is_note)
         if dlg.exec() == QDialog.Accepted:

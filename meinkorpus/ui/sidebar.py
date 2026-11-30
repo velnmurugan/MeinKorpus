@@ -39,13 +39,14 @@ class Sidebar(QTreeWidget):
         self.clear()
         c = self.db.counts()
 
-        lib = self._section("LIBRARY")
-        self._leaf(lib, f"All papers ({c.get('all', 0)})", "all", None)
+        from meinkorpus.core.i18n import tr
+        lib = self._section(tr("LIBRARY"))
+        self._leaf(lib, f"{tr('All papers')} ({c.get('all', 0)})", "all", None)
         for key, label in STATUS_LABELS.items():
-            self._leaf(lib, f"{label} ({c.get(key, 0)})", "status", key)
-        self._leaf(lib, f"★ Favourites ({c.get('starred', 0)})", "starred", None)
+            self._leaf(lib, f"{tr(label)} ({c.get(key, 0)})", "status", key)
+        self._leaf(lib, f"★ {tr('Favourites')} ({c.get('starred', 0)})", "starred", None)
         if c.get("no_pdf"):
-            self._leaf(lib, f"Missing PDF ({c['no_pdf']})", "no_pdf", None)
+            self._leaf(lib, f"{tr('Missing PDF')} ({c['no_pdf']})", "no_pdf", None)
         tc = self.db.task_counts()
         if tc["open"]:
             lab = f"☐ Tasks ({tc['open']}" + (f", {tc['overdue']} overdue" if tc["overdue"] else "") + ")"
@@ -53,7 +54,7 @@ class Sidebar(QTreeWidget):
             if tc["overdue"]:
                 it.setForeground(0, QColor("#c0392b"))
 
-        tags = self._section("TAGS")
+        tags = self._section(tr("TAGS"))
         quick = [q.lower() for q in self.db.quick_tags()]
         for t in self.db.all_tags():
             k = (quick.index(t["name"].lower()) + 1) if t["name"].lower() in quick else 0
@@ -64,12 +65,12 @@ class Sidebar(QTreeWidget):
         from meinkorpus.core import smart
         sm = smart.all_lists(self.db)
         if sm:
-            sec = self._section("SMART COLLECTIONS")
+            sec = self._section(tr("SMART COLLECTIONS"))
             for l in sm:
                 it = self._leaf(sec, f"⚡ {l['name']} ({smart.count(self.db, l['rules'])})", "smart", l["id"])
                 it.setToolTip(0, smart.describe(l["rules"]))
 
-        lists = self._section("COLLECTIONS")
+        lists = self._section(tr("COLLECTIONS"))
         rows = self.db.list_tree()
         by_parent: dict = {}
         for l in rows:

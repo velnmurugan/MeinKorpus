@@ -472,7 +472,15 @@ class RichTextEdit(QTextEdit):
         self.setFocus()
 
     def _fresh_block(self, cur: QTextCursor) -> None:
-        """Start a new plain paragraph (outside any list / quote / heading)."""
+        """Start a new plain paragraph (outside any list / quote / heading / table)."""
+        t = cur.currentTable()
+        if t is not None:                      # never write a new entry into a table cell: continue below the table
+            pos = t.lastCursorPosition().position() + 1
+            if pos >= self.document().characterCount():
+                cur.movePosition(QTextCursor.End)
+                cur.insertBlock()
+            else:
+                cur.setPosition(pos)
         cur.movePosition(QTextCursor.EndOfBlock)
         plain_bf, plain_cf = QTextBlockFormat(), QTextCharFormat()
         plain_cf.setFontPointSize(11)
