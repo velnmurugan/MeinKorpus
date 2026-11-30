@@ -230,6 +230,21 @@ def redetect_metadata(db: Database, paper_id: int, force: bool = False) -> bool:
     if not p or not p.file_path or not p.abs_path.exists():
         return False
     info = pdfmeta.extract(p.abs_path)
+    if (not pdfmeta.looks_like_title(info.title, p.abs_path) or not info.authors) and db.has_text(paper_id):
+        # scanned PDF: the text layer came from OCR, use it for the guesses
+        pages = db.text_of(paper_id)
+        lines = [pdfmeta._clean(l) for l in (pages[0] if pages else "").splitlines()]
+        lines = [l for l in lines if l]
+        t = pdfmeta._guess_title(lines)
+        if t and pdfmeta.looks_like_title(t, p.abs_path):
+            info.title = t
+            info.authors = info.authors or pdfmeta._guess_authors(lines, t)
+        if not info.year:
+            m = re.search(r"\b(19|20)\d{2}\b", "\n".join(pages[:2]))
+            info.year = int(m.group(0)) if m else None
+        if not info.doi:
+            m = pdfmeta.DOI_RE.search("\n".join(pages[:2]))
+            info.doi = m.group(0) if m else ""
     fields = {}
     if info.title and (force or not pdfmeta.looks_like_title(p.title, p.abs_path)) and pdfmeta.looks_like_title(info.title, p.abs_path):
         fields["title"] = info.title

@@ -35,6 +35,17 @@ if "%OLLAMA_EXE%"=="" (
     )
 )
 
+rem ---- Tesseract OCR (optional, for scanned PDFs). Silent install via winget; skip if present.
+set TESS=
+where tesseract >nul 2>nul && set TESS=1
+if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" set TESS=1
+if "%TESS%"=="" (
+    where winget >nul 2>nul && (
+        echo [3/3] Installing Tesseract OCR for scanned PDFs ^(optional, Ctrl+C to skip^)...
+        winget install --id UB-Mannheim.TesseractOCR -e --silent --accept-package-agreements --accept-source-agreements
+    )
+)
+
 rem ---- make sure Ollama is serving (it usually auto-starts on Windows)
 if not "%OLLAMA_EXE%"=="" (
     curl -s -o nul http://127.0.0.1:11434/api/tags 2>nul || start "" /b "%OLLAMA_EXE%" serve

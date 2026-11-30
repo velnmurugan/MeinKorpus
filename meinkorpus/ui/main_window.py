@@ -25,6 +25,11 @@ from meinkorpus.ui.citations_pane import CitationsPane
 from meinkorpus.ui.sidebar import Sidebar
 
 
+def pdfmeta_ok(p) -> bool:
+    from meinkorpus.core import pdfmeta
+    return bool(p) and pdfmeta.looks_like_title(p.title, p.abs_path)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db: Database):
         super().__init__()
@@ -210,6 +215,10 @@ class MainWindow(QMainWindow):
         self.a_picker = act("Citation picker (cite in any program)", self._show_picker, "Ctrl+Shift+C", tip="Always-on-top window: search, Enter copies/pastes the citation. Global hotkey Ctrl+Alt+C on Windows.")
         self.a_bibliography = act("Build bibliography for a document…", self._bibliography, tip="Replace [@key] markers in a .docx/.md/.tex with formatted citations and append the reference list")
         self.a_batch = act("Edit selected papers…", self._batch_edit, "Ctrl+E", tip="Change status, tags, priority, rating, year, venue for all selected papers at once")
+        self.a_lookup_on = act("Allow online metadata lookup (Crossref / OpenAlex)", self._toggle_lookup, tip="OFF by default. When on, 'Look up metadata online' sends only the DOI or title of the chosen paper to api.crossref.org / api.openalex.org.")
+        self.a_lookup_on.setCheckable(True)
+        self.a_lookup = act("Look up metadata online for selected…", self._lookup, tip="Fetch title, authors, year, venue, DOI, abstract from Crossref/OpenAlex and show what would change")
+        self.a_ocr = act("OCR scanned PDFs (Tesseract)…", self._ocr, tip="Recognise text in PDFs that have no text layer, so search, references and AI work on them")
         self.a_split = act("Split proceedings PDF into papers…", self._split_proceedings, tip="One conference/journal PDF → one library entry per paper (detects boundaries via bookmarks or abstracts)")
         self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
@@ -269,6 +278,9 @@ class MainWindow(QMainWindow):
         f.addAction(self.a_location)
         f.addSeparator()
         f.addAction(self.a_quit)
+        from meinkorpus.core import lookup as _lookup
+        self.a_lookup_on.setChecked(_lookup.enabled(self.db))
+        self.a_lookup.setEnabled(_lookup.enabled(self.db))
         p = m.addMenu("&Paper")
         for a in (self.a_read, self.a_external, self.a_attach, self.a_delete):
             p.addAction(a)
@@ -288,6 +300,10 @@ class MainWindow(QMainWindow):
         p.addAction(self.a_redetect)
         p.addAction(self.a_fix_titles)
         p.addAction(self.a_split)
+        p.addAction(self.a_ocr)
+        p.addSeparator()
+        p.addAction(self.a_lookup_on)
+        p.addAction(self.a_lookup)
         p.addSeparator()
         p.addAction(self.a_annot_in)
         p.addAction(self.a_annot_out)
@@ -817,6 +833,94 @@ class MainWindow(QMainWindow):
         for p in self.table.selected_papers():
             self.db.toggle_tag(p.id, name)
         self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None)
+
+    def _toggle_lookup(self):
+        from meinkorpus.core import lookup
+        on = self.a_lookup_on.isChecked()
+        if on and QMessageBox.question(self, "Online lookup",
+                                       "This switches on the only internet feature of MeinKorpus.\n\nWhen you use "
+                                       "'Look up metadata online', the DOI or title of that one paper is sent to "
+                                       "api.crossref.org or api.openalex.org. Nothing else ever leaves this computer, and "
+                                       "nothing is sent automatically.\n\nSwitch it on?") != QMessageBox.Yes:
+            self.a_lookup_on.setChecked(False)
+            return
+        lookup.set_enabled(self.db, on)
+        self.a_lookup.setEnabled(on)
+        self._status("Online lookup " + ("enabled (only on request)." if on else "disabled."))
+
+    def _lookup(self):
+        from meinkorpus.core import lookup
+        if not lookup.enabled(self.db):
+            QMessageBox.information(self, "Online lookup", "Switch on Paper → Allow online metadata lookup first.")
+            return
+        sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
+        self.details.flush()
+        changed = 0
+        for p in sel[:25]:
+            try:
+                rec = lookup.lookup(self.db, p)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "Online lookup", f"{p.title[:60]}: {e}")
+                break
+            if not rec:
+                self._status(f"No match online for: {p.title[:60]}")
+                continue
+            d = lookup.diff(p, rec)
+            if not d:
+                continue
+            lines = "\n".join(f"• {k}: {str(old)[:60] or '—'}  →  {str(new)[:60]}" for k, (old, new) in d.items())
+            if QMessageBox.question(self, f"Apply from {rec['source']}?", f"{p.title[:80]}\n\n{lines}") == QMessageBox.Yes:
+                self.db.update_paper(p.id, **{k: new for k, (_, new) in d.items()})
+                changed += 1
+        if changed:
+            self.db.ensure_bibkeys()
+            self._refresh_all(keep_id=sel[0].id if sel else None)
+        self._status(f"Metadata updated for {changed} paper(s).")
+
+    def _ocr(self):
+        from meinkorpus.core import ocr
+        if not ocr.binary():
+            QMessageBox.information(self, "OCR", ocr.install_hint())
+            return
+        self.details.flush()
+        sel = self.table.selected_papers()
+        if len(sel) <= 1:
+            sel = ocr.scanned_papers(self.db)
+            if not sel:
+                QMessageBox.information(self, "OCR", "No scanned PDFs found — every PDF already has a text layer.\n"
+                                        "Select papers in the table to OCR them anyway.")
+                return
+            if QMessageBox.question(self, "OCR", f"{len(sel)} PDF(s) have no usable text layer:\n\n"
+                                    + "\n".join(f"• {p.title[:70]}" for p in sel[:12]) + ("\n…" if len(sel) > 12 else "")
+                                    + f"\n\nRun Tesseract ({ocr.default_lang()}) on them now? This can take ~1–3 s per page.") != QMessageBox.Yes:
+                return
+        dlg = self._progress("OCR…", len(sel))
+        done = 0
+        for i, p in enumerate(sel):
+            if dlg.wasCanceled():
+                break
+            dlg.setLabelText(p.title[:60])
+            dlg.setValue(i)
+            QApplication.processEvents()
+
+            def prog(j, n, msg):
+                dlg.setLabelText(f"{p.title[:40]} — {msg}")
+                QApplication.processEvents()
+            try:
+                chars = ocr.ocr_paper(self.db, p.id, progress=prog)
+                done += 1 if chars else 0
+                if not pdfmeta_ok(self.db.get_paper(p.id)):
+                    library.redetect_metadata(self.db, p.id, force=False)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "OCR", f"{p.title[:60]}: {e}")
+                break
+        dlg.close()
+        try:
+            references.rematch(self.db)
+        except Exception:  # noqa: BLE001
+            pass
+        self._refresh_all(keep_id=sel[0].id if sel else None)
+        self._status(f"OCR finished for {done} paper(s).")
 
     def _split_proceedings(self):
         p = self.table.current_paper()

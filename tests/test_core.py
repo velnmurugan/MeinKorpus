@@ -304,6 +304,10 @@ def test_no_network_imports():
             src = f.read_text(encoding="utf-8")
             assert "is_loopback" in src and "ALLOWED_HOSTS" in src, "loopback guard missing"
             continue   # the one sanctioned client, guarded to 127.0.0.1 / localhost
+        if f.name == "lookup.py" and f.parent.name == "core":
+            src = f.read_text(encoding="utf-8")
+            assert "HOSTS = (" in src and "if not enabled(db)" in src, "opt-in guard missing"
+            continue   # opt-in metadata lookup: off by default, host-whitelisted
         tree = ast.parse(f.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []

@@ -53,6 +53,16 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Library on two PCs** (File → Library location…): move the library (database + PDFs) into a synced folder
+  (OneDrive, Nextcloud, Dropbox) or onto a USB drive, or point a second PC at an existing library. Close the app on
+  one PC before opening it on the other. A `location.txt` pointer in the default folder remembers the choice.
+- **Timeline** (Graph tab → mode "Timeline"): every paper as a dot at its year, one row per tag / collection / status;
+  size = cited by your papers, dashed arcs = citations inside the library — shows where the corpus is thin.
+- **OCR for scanned PDFs** (Paper → OCR scanned PDFs…): Tesseract (installed by run.bat on Windows; German + English)
+  recognises the text of PDFs without a text layer, so search, references, AI and metadata detection work on them.
+- **Online metadata lookup — opt-in, OFF by default** (Paper → Allow online metadata lookup): when switched on,
+  "Look up metadata online" sends the DOI or title of the selected paper to Crossref / OpenAlex and shows the fields
+  that would change before applying them. This is the only internet feature; nothing is sent automatically.
 - **Cite while you write** — Paper → *Citation picker* (Ctrl+Shift+C in the app, **Ctrl+Alt+C from any program** on
   Windows): an always-on-top search window; Enter copies the citation and pastes it into the window you came from.
   Forms: `[@key, p. N]` marker, formatted in-text citation, full reference, or the key. Then Paper → *Build
