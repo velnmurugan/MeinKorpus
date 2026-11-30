@@ -7,7 +7,7 @@ from pathlib import Path
 from meinkorpus.core import library
 from meinkorpus.core.db import Database, Paper
 
-CITE_RE = re.compile(r"\[(-?@[\w:.\-]+(?:,\s*-?@[\w:.\-]+)*)(?:,\s*([^\]]+))?\]|(?<![\w\[])@([\w:.\-]+)")
+CITE_RE = re.compile(r"\[(-?@[\w:.\-]+(?:\s*[;,]\s*-?@[\w:.\-]+)*)(?:,\s*([^\]]+))?\]|(?<![\w\[])@([\w:.\-]+)")
 
 SUMMARY_TEMPLATE = """## Contribution
 What is new? One or two sentences.
@@ -83,7 +83,7 @@ def cited_keys(text: str) -> list[str]:
     keys = []
     for m in CITE_RE.finditer(text):
         group = m.group(1) or ("@" + m.group(3) if m.group(3) else "")
-        for k in group.split(","):
+        for k in re.split(r"[;,]", group):
             k = k.strip().lstrip("-@")
             if k and k not in keys:
                 keys.append(k)
@@ -107,7 +107,7 @@ def resolve_citations(db: Database, text: str) -> str:
             c = short_cite(p)
             return c.replace(" (", " (")  # Doe et al. (2024)
         parts = []
-        for k in m.group(1).split(","):
+        for k in re.split(r"[;,]", m.group(1)):
             k = k.strip()
             suppress = k.startswith("-")
             p = paper(k.lstrip("-@"))

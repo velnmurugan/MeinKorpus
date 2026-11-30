@@ -53,6 +53,12 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Cite while you write** — Paper → *Citation picker* (Ctrl+Shift+C in the app, **Ctrl+Alt+C from any program** on
+  Windows): an always-on-top search window; Enter copies the citation and pastes it into the window you came from.
+  Forms: `[@key, p. N]` marker, formatted in-text citation, full reference, or the key. Then Paper → *Build
+  bibliography for a document…*: scans a .docx / .md / .tex / .txt for markers, replaces them with formatted citations
+  in the chosen CSL style (APA, IEEE, DIN 1505-2, Chicago, Harvard, DGPs …) and appends the reference list to a
+  `_cited` copy; unknown keys are listed; ".bib for these keys" for LaTeX.
 - **Note backlinks** (Details → Related → "Mentioned in"): every place your own writing cites this paper via `@key` —
   collection syntheses, memos, claims, other papers' notes — with the sentence around the citation. Double-click opens it.
 - **Tag colours and number keys**: right-click a tag in the sidebar → Colour…, or bind it to a number key; in the

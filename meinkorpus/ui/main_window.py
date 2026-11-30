@@ -146,6 +146,8 @@ class MainWindow(QMainWindow):
         self.sidebar.papers_dropped.connect(self._on_drop_to_sidebar)
         self.table.current_paper_changed.connect(self._on_paper)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self.ai.set_selection([p.id for p in self.table.selected_papers()]))
+        from meinkorpus.ui.cite_picker import register_global_hotkey
+        self._hotkey_ok = register_global_hotkey(self._show_picker)
         self.ai.selection_provider = lambda: [p.id for p in self.table.selected_papers()] or ([self.table.current_paper().id] if self.table.current_paper() else [])
         self.table.open_requested.connect(self._open_reader)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -205,6 +207,8 @@ class MainWindow(QMainWindow):
         self.a_dupes = act("Find duplicates…", self._find_dupes)
         self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
         self.a_redetect = act("Re-detect title/authors from PDF", self._redetect_meta, tip="Read title, authors, year, DOI again from the PDF's first page (fixes 'inr-019.dvi'-style titles)")
+        self.a_picker = act("Citation picker (cite in any program)", self._show_picker, "Ctrl+Shift+C", tip="Always-on-top window: search, Enter copies/pastes the citation. Global hotkey Ctrl+Alt+C on Windows.")
+        self.a_bibliography = act("Build bibliography for a document…", self._bibliography, tip="Replace [@key] markers in a .docx/.md/.tex with formatted citations and append the reference list")
         self.a_batch = act("Edit selected papers…", self._batch_edit, "Ctrl+E", tip="Change status, tags, priority, rating, year, venue for all selected papers at once")
         self.a_split = act("Split proceedings PDF into papers…", self._split_proceedings, tip="One conference/journal PDF → one library entry per paper (detects boundaries via bookmarks or abstracts)")
         self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
@@ -273,6 +277,10 @@ class MainWindow(QMainWindow):
         p.addAction(self.a_detect)
         p.addAction(self.a_refs)
         p.addAction(self.a_dupes)
+        p.addSeparator()
+        p.addSeparator()
+        p.addAction(self.a_picker)
+        p.addAction(self.a_bibliography)
         p.addSeparator()
         p.addAction(self.a_batch)
         p.addAction(self.a_redetect)
@@ -775,6 +783,16 @@ class MainWindow(QMainWindow):
         st = references.stats(self.db)
         self._status(f"References: {n} parsed, {st['works']} distinct works, {st['matched']} in library.")
         self.right.setCurrentWidget(self.cites)
+
+    def _show_picker(self):
+        if not hasattr(self, "_picker"):
+            from meinkorpus.ui.cite_picker import CitePicker
+            self._picker = CitePicker(self.db)
+        self._picker.popup()
+
+    def _bibliography(self):
+        from meinkorpus.ui.bibliography_dialog import BibliographyDialog
+        BibliographyDialog(self.db, self).exec()
 
     def _batch_edit(self):
         sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
