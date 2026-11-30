@@ -189,7 +189,8 @@ class TagEditor(QWidget):
         text = self.edit.text()
         if not text.strip():
             return
-        added = any([self._add_silent(t) for t in text.split(",")])
+        import re as _re
+        added = any([self._add_silent(t) for t in _re.split(r"[;,]", text)])
         self.edit.clear()
         if added:
             self._render()

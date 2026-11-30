@@ -41,7 +41,9 @@ class DetailPane(QWidget):
         self.tabs.addTab(self._build_rich_notes(), "Notes")
         self.tabs.addTab(self._build_review(), "Review")
         self.tabs.addTab(self._build_related(), "Related")
-        self.tabs.addTab(self._build_selftest(), "Self-test")
+        self._selftest_tab = self._build_selftest()
+        self.tabs.addTab(self._selftest_tab, "Self-test")
+        self.tabs.setTabVisible(self.tabs.indexOf(self._selftest_tab), False)      # switched off for now
         self.tabs.addTab(self._build_tasks(), "Tasks")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

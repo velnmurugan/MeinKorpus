@@ -71,6 +71,12 @@ class Paper:
     def first_author(self) -> str:
         return self.authors.split(";")[0].strip() if self.authors else ""
 
+    @property
+    def first_author_last(self) -> str:
+        """Family name of the first author ('Wood', 'van de Pol')."""
+        from meinkorpus.core import metafix
+        return metafix.last_name(self.first_author)
+
 
 def _row_to_paper(row: sqlite3.Row, tags: list[str] | None = None) -> Paper:
     d = dict(row)

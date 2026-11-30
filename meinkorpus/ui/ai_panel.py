@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMenu, QMessageBox, QProgressDialog, QPushButton, QSpinBox, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QSpinBox, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
     QApplication,
 )
 
@@ -60,7 +60,7 @@ class AISettingsDialog(QDialog):
         self.db = db
         self.cfg = AIConfig.load(db)
         self.setWindowTitle("AI assistant (local only)")
-        self.resize(560, 420)
+        self.resize(600, 560)
         form = QFormLayout(self)
         intro = QLabel("Runs entirely on this computer through Ollama (http://127.0.0.1:11434). MeinKorpus refuses any other host. "
                        "Nothing leaves your machine; the only download is the model files via Ollama, once.")
@@ -99,6 +99,17 @@ class AISettingsDialog(QDialog):
         self.temp.setSingleStep(0.1)
         self.temp.setValue(self.cfg.temperature)
         form.addRow("Temperature", self.temp)
+        self.profile = QPlainTextEdit(self.cfg.profile)
+        self.profile.setPlaceholderText("Optional, a few words: who you are and what your project is about, e.g. “PhD in vocational education; "
+                                        "building a RAG-based learning assistant for technical trainees; interested in scaffolding, hints, evaluation.”")
+        self.profile.setMaximumHeight(70)
+        self.profile_count = QLabel("")
+        self.profile_count.setObjectName("muted")
+        self.profile.textChanged.connect(lambda: self.profile_count.setText(
+            f"{len(self.profile.toPlainText())}/400 characters — used to choose emphasis and relevance, never as a source; costs ~100 tokens per question"))
+        form.addRow("About me / my project", self.profile)
+        form.addRow("", self.profile_count)
+        self.profile.textChanged.emit()
         self.vram = QLabel("")
         self.vram.setWordWrap(True)
         self.vram.setObjectName("muted")
@@ -128,6 +139,7 @@ class AISettingsDialog(QDialog):
         c.gen_model = self.gen.currentText().strip()
         c.embed_model = self.emb.currentText().strip()
         c.num_ctx = self.ctx.currentData()
+        c.profile = self.profile.toPlainText().strip()[:400]
         c.temperature = self.temp.value()
         return c
 
@@ -210,7 +222,7 @@ class AIPanel(QWidget):
         self.scope = QComboBox()
         self.scope.setToolTip("Which papers the question is asked over")
         self.scope.addItem("This paper", "paper")
-        self.scope.addItem("Selected in table", "selected")
+        self.scope.addItem("Choose papers…", "selected")
         self.scope.addItem("Current collection", "collection")
         self.scope.addItem("Papers with tags…", "tags")
         self.scope.addItem("Whole library", "library")
@@ -223,7 +235,14 @@ class AIPanel(QWidget):
         self.tag_btn.hide()
         self._tags: set[str] = set()
         self._selected_ids: list[int] = []
+        self.pick_btn = QToolButton()
+        self.pick_btn.setText("choose…")
+        self.pick_btn.setToolTip("Tick the papers (or whole collections / tags) the questions should be answered from")
+        self.pick_btn.clicked.connect(self._pick_papers)
+        self.pick_btn.hide()
+        self.scope.activated.connect(lambda i: self._pick_papers() if self.scope.itemData(i) == "selected" else None)
         row.addWidget(self.scope)
+        row.addWidget(self.pick_btn)
         row.addWidget(self.tag_btn)
         self.b_summary = QPushButton("Structured summary")
         self.b_summary.setToolTip("Five facets (finding / method / concept / critique / relevant) with page citations — a draft")
@@ -236,6 +255,7 @@ class AIPanel(QWidget):
         self.b_settings.clicked.connect(self.open_settings)
         row.addWidget(self.b_summary)
         row.addWidget(self.b_questions)
+        self.b_questions.hide()
         row.addStretch()
         row.addWidget(self.b_settings)
         lay.addLayout(row)
@@ -313,14 +333,30 @@ class AIPanel(QWidget):
             self._load_chat()
 
     def set_selection(self, ids: list[int]):
-        self._selected_ids = ids
-        if self.scope.currentData() == "selected":
-            self.refresh_header()
+        """Table selection no longer drives the scope; papers are chosen with the 'Choose papers…' dialog."""
+        return
 
     selection_provider = None   # callable -> list[int]; set by the main window (read at ask time)
 
+    def _pick_papers(self):
+        from meinkorpus.ui.paper_picker import PaperPickerDialog
+        pre = list(self._selected_ids)
+        if not pre and self.selection_provider:
+            sel = list(self.selection_provider())
+            pre = sel if len(sel) > 1 else ([self.paper.id] if self.paper else [])
+        d = PaperPickerDialog(self.db, "Papers to ask", pre, pdf_only=True,
+                              hint="Tick the papers the AI should read for your questions — single papers, or a whole collection / tag on the left. "
+                                   "Only papers with a PDF can be used.", parent=self)
+        if d.exec() == PaperPickerDialog.Accepted:
+            self._selected_ids = d.ids()
+            self.pick_btn.setText(f"{len(self._selected_ids)} papers ✎")
+            self.refresh_header()
+            self._load_chat()
+
     def _scope_changed(self, *_):
         self.tag_btn.setVisible(self.scope.currentData() == "tags")
+        self.pick_btn.setVisible(self.scope.currentData() == "selected")
+        self.pick_btn.setText(f"{len(self._selected_ids)} papers ✎" if self._selected_ids else "choose…")
         self.refresh_header()
         self._load_chat()
 
@@ -456,7 +492,7 @@ class AIPanel(QWidget):
     def _scope_ids(self) -> list[int]:
         kind = self.scope.currentData()
         if kind == "selected":
-            ids = list(self.selection_provider()) if self.selection_provider else list(self._selected_ids)
+            ids = list(self._selected_ids)
             if not ids and self.paper:
                 ids = [self.paper.id]
             return [i for i in ids if (p := self.db.get_paper(i)) and p.file_path]
@@ -660,7 +696,7 @@ class AIPanel(QWidget):
             return
         text = self.result.text.strip()
         m = QMenu(self)
-        if self.result.task == "questions" and self.paper:
+        if False and self.result.task == "questions" and self.paper:
             qs = tasks.parse_questions(text)
             m.addAction(QAction(f"Add {len(qs)} self-test questions to this paper", self, triggered=lambda: self.add_questions.emit(self.paper.id, qs)))
         if self.paper:

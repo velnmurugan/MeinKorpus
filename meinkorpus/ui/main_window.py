@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QProgressDialog, QSpinBox, QSplitter, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QProgressDialog, QSpinBox, QSplitter, QInputDialog, QStackedWidget, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from meinkorpus import APP_NAME, __version__
@@ -84,41 +84,52 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.table)
         cl.addWidget(self.count_label)
 
-        # reader with a small header row (close button) below the table
+        # read-mode page: the PDF with all annotation tools (shown instead of the table)
         reader_box = QWidget()
         rl = QVBoxLayout(reader_box)
-        rl.setContentsMargins(6, 0, 6, 0)
-        rl.setSpacing(0)
+        rl.setContentsMargins(6, 4, 6, 0)
+        rl.setSpacing(2)
         rh = QHBoxLayout()
+        back = QToolButton()
+        back.setText("☰ Back to list")
+        back.setToolTip("Leave read mode and show the paper list again (Esc)")
+        back.clicked.connect(lambda: self.toggle_read_mode(False))
+        rh.addWidget(back)
         self.reader_title = QLabel("")
         self.reader_title.setObjectName("muted")
+        self.reader_title.setMinimumWidth(50)
         rh.addWidget(self.reader_title, 1)
-        self.b_table = QToolButton()
-        self.b_table.setText("▲ Table")
-        self.b_table.setToolTip("Show / hide the paper table above the PDF (Ctrl+Shift+T)")
-        self.b_table.setCheckable(True)
-        self.b_table.setChecked(True)
-        self.b_table.toggled.connect(self._toggle_table)
-        rh.addWidget(self.b_table)
-        close_r = QToolButton()
-        close_r.setText("✕ Close reader")
-        close_r.clicked.connect(self._close_reader)
-        rh.addWidget(close_r)
         rl.addLayout(rh)
-        rl.addWidget(self.viewer, 1)
+        self.reader_lay = rl
         self.reader_box = reader_box
 
-        self.center = QSplitter(Qt.Vertical)
+        self.center = QStackedWidget()
         self.center.addWidget(table_box)
         self.center.addWidget(reader_box)
-        self.center.setStretchFactor(0, 1)
-        self.center.setStretchFactor(1, 3)
-        self.center.setOpaqueResize(False)
-        self.center.setHandleWidth(7)
-        self.center.setCollapsible(0, True)
-        reader_box.hide()
+        self.table_box = table_box
+
+        # preview page (first tab of the right pane while browsing): the same viewer, without annotation tools
+        self.preview_box = QWidget()
+        pl = QVBoxLayout(self.preview_box)
+        pl.setContentsMargins(4, 4, 0, 0)
+        pl.setSpacing(2)
+        ph = QHBoxLayout()
+        self.preview_hint = QLabel("")
+        self.preview_hint.setObjectName("muted")
+        self.preview_hint.setMinimumWidth(50)
+        ph.addWidget(self.preview_hint, 1)
+        b_read = QToolButton()
+        b_read.setText("📖 Read mode")
+        b_read.setToolTip("Open this paper for reading: PDF with highlighters on the left, notes and tools on the right (F11 or double-click)")
+        b_read.clicked.connect(lambda: self.toggle_read_mode(True))
+        ph.addWidget(b_read)
+        pl.addLayout(ph)
+        pl.addWidget(self.viewer, 1)
+        self.preview_lay = pl
+        self.viewer.set_compact(True)
 
         self.right = QTabWidget()
+        self.right.addTab(self.preview_box, "Preview")
         self.right.addTab(self.details, "Details")
         self.right.addTab(self.viewer.notes_box, "Notes")
         self.right.addTab(self.viewer.hl_box, "Highlights")
@@ -126,21 +137,31 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.graph, "Graph")
         self.right.addTab(self.cites, "Citations")
         self.right.addTab(self.collection, "Collection")
-        self.right.setTabEnabled(self.right.indexOf(self.collection), False)
         self.review = ReviewPane(self.db)
         self.review.open_paper.connect(self._open_paper_id)
         self.right.addTab(self.review, "Review")
-        self.right.setTabEnabled(self.right.indexOf(self.review), False)
         self.right.currentChanged.connect(self._on_right_tab)
+        self.right.setMinimumWidth(320)
+        self.right.setUsesScrollButtons(True)
+        hide_r = QToolButton()
+        hide_r.setText("✕")
+        hide_r.setAutoRaise(True)
+        hide_r.setToolTip("Hide this pane (the list gets the full width). A click on a paper shows it again.")
+        hide_r.clicked.connect(lambda: self._show_right(False))
+        self.right.setCornerWidget(hide_r)
         self.viewer.focus_notes = lambda: self.right.setCurrentWidget(self.viewer.notes_box)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.sidebar)
         split.addWidget(self.center)
         split.addWidget(self.right)
-        split.setSizes([220, 760, 480])
-        split.setStretchFactor(1, 2)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 3)
         split.setStretchFactor(2, 2)
+        split.setCollapsible(1, False)
+        self.right.hide()                 # start with the list only; a click on a paper opens the preview
+        self._ready = False
+        QTimer.singleShot(0, lambda: setattr(self, "_ready", True))
         split.setOpaqueResize(False)      # drag shows a guide line and resizes on release: no lag from re-rendering the PDF while dragging
         split.setHandleWidth(7)
         self.split = split
@@ -160,6 +181,7 @@ class MainWindow(QMainWindow):
         self._hotkey_ok = register_global_hotkey(self._show_picker)
         self.ai.selection_provider = lambda: [p.id for p in self.table.selected_papers()] or ([self.table.current_paper().id] if self.table.current_paper() else [])
         self.table.open_requested.connect(self._open_reader)
+        self.table.clicked.connect(lambda _i: self._show_right(True) if not self.right.isVisible() else None)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.table.tags_toggled.connect(lambda: self._refresh_all(keep_id=self.table.current_paper().id if self.table.current_paper() else None))
@@ -216,7 +238,7 @@ class MainWindow(QMainWindow):
         self.a_detect = act("Detect citations between papers", self._detect_citations)
         self.a_dupes = act("Find duplicates…", self._find_dupes)
         self.a_refs = act("Extract references (all papers)", self._extract_references, tip="Parse every PDF's reference list; builds the cited-works view and citation links")
-        self.a_redetect = act("Re-detect title/authors from PDF", self._redetect_meta, tip="Read title, authors, year, DOI again from the PDF's first page (fixes 'inr-019.dvi'-style titles)")
+        self.a_redetect = act("Fix details of selected papers (title, authors, year)…", self._redetect_meta, tip="Read title, authors and year again from the first page — with the local AI model if enabled — and review the changes")
         self.a_picker = act("Citation picker (cite in any program)", self._show_picker, "Ctrl+Shift+C", tip="Always-on-top window: search, Enter copies/pastes the citation. Global hotkey Ctrl+Alt+C on Windows.")
         self.a_bibliography = act("Build bibliography for a document…", self._bibliography, tip="Replace [@key] markers in a .docx/.md/.tex with formatted citations and append the reference list")
         self.a_batch = act("Edit selected papers…", self._batch_edit, "Ctrl+E", tip="Change status, tags, priority, rating, year, venue for all selected papers at once")
@@ -225,7 +247,7 @@ class MainWindow(QMainWindow):
         self.a_lookup = act("Look up metadata online for selected…", self._lookup, tip="Fetch title, authors, year, venue, DOI, abstract from Crossref/OpenAlex and show what would change")
         self.a_ocr = act("OCR scanned PDFs (Tesseract)…", self._ocr, tip="Recognise text in PDFs that have no text layer, so search, references and AI work on them")
         self.a_split = act("Split proceedings PDF into papers…", self._split_proceedings, tip="One conference/journal PDF → one library entry per paper (detects boundaries via bookmarks or abstracts)")
-        self.a_fix_titles = act("Fix junk titles in whole library…", self._fix_titles, tip="Find papers whose title looks like a file name or 'Proceedings of…' and re-detect them")
+        self.a_fix_titles = act("Fix details in whole library…", self._fix_titles, tip="Find papers whose title, authors or year look wrong and propose corrections for review")
         self.a_annot_in = act("Re-import annotations from PDF", self._import_annots, tip="Read highlights/notes made in Acrobat, Zotero etc. from this paper's PDF")
         self.a_annot_out = act("Export PDF with annotations…", self._export_annots, tip="Save a copy of the PDF with your highlights and notes as standard PDF annotations")
         self.a_exp_bibl = act("Formatted bibliography (HTML / text)…", self._export_bibliography)
@@ -233,12 +255,12 @@ class MainWindow(QMainWindow):
         self.a_location = act("Library location (sync folder / USB)…", self._location, tip="Keep the library in a synced or external folder to use it on two PCs")
         self.a_folder = act("Open library folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.library_dir()))))
         self.a_find = act("Find", lambda: (self.search.setFocus(), self.search.selectAll()), "Ctrl+F")
-        self.a_readmode = act("Read mode", self.toggle_read_mode, "F11", "Hide library and table: PDF left, notes right (F11 toggles back)")
+        self.a_readmode = act("Read mode", self.toggle_read_mode, "F11", "Read the selected paper: PDF with highlighters on the left half, notes and tools on the right half (F11 or Esc goes back to the list)")
         self.a_readmode.setCheckable(True)
         self.a_split_left = act("Move split left", lambda: self._nudge_split(-1), "Ctrl+Shift+Left")
         self.a_split_right = act("Move split right", lambda: self._nudge_split(+1), "Ctrl+Shift+Right")
-        self.a_toggle_table = act("Show / hide table above PDF", lambda: self._toggle_table(not self.b_table.isChecked()), "Ctrl+Shift+T")
-        self.a_close_reader = act("Close reader", self._close_reader, "Ctrl+W")
+        self.a_toggle_table = act("Show / hide right pane (preview, details, notes…)", lambda: self._show_right(not self.right.isVisible()), "Ctrl+Shift+T")
+        self.a_close_reader = act("Leave read mode", self._close_reader, "Ctrl+W")
         self.a_layout_browse = act("Layout: browse", lambda: self._set_layout("browse"), "Ctrl+1")
         self.a_layout_read = act("Layout: reading", lambda: self._set_layout("read"), "Ctrl+2")
         self.a_layout_write = act("Layout: writing", lambda: self._set_layout("write"), "Ctrl+3")
@@ -264,6 +286,10 @@ class MainWindow(QMainWindow):
             tb.addAction(a)
         tb.addSeparator()
         exp_btn = QMenu("Export", self)
+        self.a_exp_custom = QAction("Custom export… (choose papers, content, format)", self, triggered=self._export_custom)
+        self.a_exp_custom.setShortcut(QKeySequence("Ctrl+Shift+E"))
+        exp_btn.addAction(self.a_exp_custom)
+        exp_btn.addSeparator()
         for a in (self.a_exp_bib, self.a_exp_ris, self.a_exp_bibl, self.a_copy_bibl, self.a_exp_table, self.a_exp_matrix, None, self.a_chapter, self.a_exp_md, self.a_exp_md_one, self.a_exp_hl, None, self.a_exp_json, self.a_backup):
             exp_btn.addSeparator() if a is None else exp_btn.addAction(a)
         self.export_menu = exp_btn
@@ -524,23 +550,53 @@ class MainWindow(QMainWindow):
             return
         self._apply_filter()
         if kind == "list":
-            self.collection.load(value)
-            self.review.load(value)
-            self.right.setTabEnabled(self.right.indexOf(self.collection), True)
-            self.right.setTabEnabled(self.right.indexOf(self.review), True)
-            from meinkorpus.core import review as _rv
-            self.right.setCurrentWidget(self.review if _rv.project_for_list(self.db, value) else self.collection)
-            self.ai.set_collection(value, self.db.list_info(value)["name"])
+            self._load_collection(value)
+            if self.right.isVisible() and self.right.currentWidget() in (self.collection, self.review):
+                from meinkorpus.core import review as _rv
+                self.right.setCurrentWidget(self.review if _rv.project_for_list(self.db, value) else self.collection)
         else:
-            self.collection.load(None)
-            self.review.load(None)
-            self.right.setTabEnabled(self.right.indexOf(self.collection), False)
-            self.right.setTabEnabled(self.right.indexOf(self.review), False)
-            if self.right.currentWidget() is self.review:
-                self.right.setCurrentWidget(self.details)
             self.ai.set_collection(None)
-            if self.right.currentWidget() is self.collection:
-                self.right.setCurrentWidget(self.details)
+
+    def _load_collection(self, list_id: int):
+        self.collection.load(list_id)
+        self.review.load(list_id)
+        self.ai.set_collection(list_id, self.db.list_info(list_id)["name"])
+
+    def _need_collection(self) -> bool:
+        """Collection / Review tabs work on one collection: take the sidebar's, else ask which one (or create one)."""
+        kind, value = self.sidebar.current_selection()
+        if kind == "list":
+            if self.collection.list_id != value:
+                self._load_collection(value)
+            return True
+        if self.collection.list_id is not None and self.db.list_info(self.collection.list_id):
+            return True
+        lists = self.db.list_tree()
+        new_label = "＋ New collection…"
+        if lists:
+            names = [l["name"] for l in lists] + [new_label]
+            name, ok = QInputDialog.getItem(self, "Collection", "These tabs work on one collection (a reading list / topic / chapter).\nWhich one?", names, 0, False)
+            if not ok:
+                return False
+        else:
+            if QMessageBox.question(self, "Collection", "A collection groups papers for a topic, a chapter or a review. The Collection tab holds its "
+                                    "synthesis notes, claims and matrix; the Review tab its PRISMA screening.\n\nYou have no collection yet. Create one now?") != QMessageBox.Yes:
+                return False
+            name = new_label
+        if name == new_label:
+            name, ok = QInputDialog.getText(self, "New collection", "Name:")
+            if not ok or not name.strip():
+                return False
+            lid = self.db.create_list(name.strip())
+            sel = self.table.selected_papers()
+            if len(sel) > 1 and QMessageBox.question(self, "Add papers", f"Add the {len(sel)} selected papers to “{name.strip()}”?") == QMessageBox.Yes:
+                for p in sel:
+                    self.db.add_to_list(lid, p.id)
+            self.sidebar.refresh()
+        else:
+            lid = next(l["id"] for l in lists if l["name"] == name)
+        self._load_collection(lid)
+        return True
 
     def _review_due(self):
         self.details.flush()
@@ -590,6 +646,17 @@ class MainWindow(QMainWindow):
     def _on_paper(self, paper: Paper | None):
         self.details.load(paper)
         self.viewer.load(paper)
+        self._update_titles(paper)
+        if paper and self._ready and not self.right.isVisible() and self.table.hasFocus():
+            self._show_right(True)
+        if paper and not self.a_readmode.isChecked():
+            # preview needs a PDF; reference-only records open on Details
+            if not paper.has_pdf and self.right.currentWidget() is self.preview_box:
+                self._auto_details = True
+                self.right.setCurrentWidget(self.details)
+            elif paper.has_pdf and getattr(self, "_auto_details", False) and self.right.currentWidget() is self.details:
+                self._auto_details = False
+                self.right.setCurrentWidget(self.preview_box)
         self.ai.set_paper(paper)
         self.cites.set_paper(paper)
         self.graph.set_focus(paper.id if paper else None)
@@ -610,56 +677,96 @@ class MainWindow(QMainWindow):
         right = max(200, total - sizes[0] - mid)
         self.split.setSizes([sizes[0], total - sizes[0] - right, right])
 
+    def _update_titles(self, p: Paper | None):
+        if not p:
+            self.reader_title.setText("")
+            self.preview_hint.setText("")
+            return
+        who = f"{p.first_author_last} {p.year or ''}".strip()
+        self.reader_title.setText(f"<b>{p.title[:110]}</b> · {who}")
+        self.preview_hint.setText(f"{who} — preview" if p.has_pdf else "No PDF attached to this record (Paper → Attach PDF)")
+
+    def _show_right(self, show: bool):
+        """Show / hide the right pane while browsing; the list keeps most of the width."""
+        if self.a_readmode.isChecked():
+            return
+        if show and not self.right.isVisible():
+            self.right.show()
+            total = self.split.width()
+            side = self.split.sizes()[0] if self.sidebar.isVisible() else 0
+            rest = max(600, total - side)
+            self.split.setSizes([side, int(rest * 0.58), rest - int(rest * 0.58)])
+        elif not show:
+            self.details.flush()
+            self.viewer.rich.flush()
+            self.right.hide()
+
     def _set_layout(self, name: str):
-        total = sum(self.split.sizes())
+        if name == "read":
+            self.toggle_read_mode(True)
+            return
+        if self.a_readmode.isChecked():
+            self.toggle_read_mode(False)
+        self._show_right(True)
+        total = self.split.width()
         if name == "browse":
-            self.split.setSizes([220, int(total * 0.55), total - 220 - int(total * 0.55)])
-            self._toggle_table(True)
-            self.right.setCurrentWidget(self.details)
-        elif name == "read":
-            self.split.setSizes([0, int(total * 0.55), total - int(total * 0.55)])
-            if self.viewer.paper:
-                self._show_reader()
-                self._toggle_table(False)
-            self.right.setCurrentWidget(self.viewer.notes_box)
+            self.split.setSizes([210, int((total - 210) * 0.58), total - 210 - int((total - 210) * 0.58)])
         elif name == "write":
-            self.split.setSizes([200, int(total * 0.35), total - 200 - int(total * 0.35)])
+            self.split.setSizes([180, int((total - 180) * 0.4), total - 180 - int((total - 180) * 0.4)])
             self.right.setCurrentWidget(self.collection if self.collection.list_id is not None else self.viewer.notes_box)
 
-    def _toggle_table(self, show: bool):
-        self.b_table.blockSignals(True)
-        self.b_table.setChecked(show)
-        self.b_table.setText("▲ Table" if show else "▼ Table")
-        self.b_table.blockSignals(False)
-        sizes = self.center.sizes()
-        total = sum(sizes) or 900
-        if show:
-            self.center.setSizes([max(int(total * 0.3), 160), total - max(int(total * 0.3), 160)])
-        else:
-            self.center.setSizes([0, total])
-
-    def toggle_read_mode(self, on: bool | None = None):
+    def toggle_read_mode(self, on: bool | None = None, keep_tab: bool = False):
         on = self.a_readmode.isChecked() if on is None else on
-        self.a_readmode.setChecked(on)
-        total = sum(self.split.sizes())
+        if on == getattr(self, "_reading", False):
+            self.a_readmode.setChecked(on)
+            return
         if on:
-            self._pre_read_sizes = self.split.sizes()
-            self._pre_center = self.center.sizes()
-            self.menuBar().setVisible(False)
-            if self.viewer.paper:
-                self._show_reader()
-            self._toggle_table(False)
+            p = self.viewer.paper or self.table.current_paper()
+            if not p or not p.has_pdf:
+                self.a_readmode.setChecked(False)
+                if p and QMessageBox.question(self, "No PDF", "This record has no PDF yet. Attach one now?") == QMessageBox.Yes:
+                    self._attach_pdf()
+                elif not p:
+                    self._status("Select a paper first.")
+                return
+            if not self.viewer.paper or self.viewer.paper.id != p.id:
+                self.viewer.load(p)
+            self._reading = True
+            self.a_readmode.setChecked(True)
+            self._pre_read = (self.split.sizes(), self.right.isVisible(), self.right.currentWidget(), self.sidebar.isVisible())
+            cur = self.right.currentWidget()
+            self.reader_lay.addWidget(self.viewer, 1)
+            self.viewer.set_compact(False)
+            self.viewer.show()
+            self.center.setCurrentWidget(self.reader_box)
+            self.sidebar.hide()
+            self.right.show()
+            self.right.setTabVisible(self.right.indexOf(self.preview_box), False)
+            self.right.setCurrentWidget(cur if (keep_tab and cur is not self.preview_box) else self.viewer.notes_box)
+            total = self.split.width()
             self.split.setSizes([0, total // 2, total - total // 2])
-            self.viewer.enter_read_mode(True)
-            self.right.setCurrentWidget(self.viewer.notes_box)
+            self._update_titles(p)
+            self.viewer.start_session()
+            if p.status == "to_read":
+                self.db.update_paper(p.id, status="reading")
+                self._after_save(p.id)
         else:
-            self.menuBar().setVisible(True)
-            self.viewer.enter_read_mode(False)
-            self.split.setSizes(getattr(self, "_pre_read_sizes", None) or [220, 760, 480])
-            pc = getattr(self, "_pre_center", None)
-            if pc and pc[0] > 0:
-                self.center.setSizes(pc)
-                self._toggle_table(True)
+            self._reading = False
+            self.a_readmode.setChecked(False)
+            self.viewer.hide_reader()
+            self.preview_lay.addWidget(self.viewer, 1)
+            self.viewer.set_compact(True)
+            self.viewer.show()
+            self.center.setCurrentWidget(self.table_box)
+            sizes, right_vis, cur, side_vis = getattr(self, "_pre_read", ([210, 900, 600], True, self.preview_box, True))
+            self.sidebar.setVisible(side_vis)
+            self.right.setTabVisible(self.right.indexOf(self.preview_box), True)
+            self.right.setVisible(True)
+            self.right.setCurrentWidget(self.preview_box)
+            total = self.split.width()
+            side = sizes[0] or 210
+            self.split.setSizes([side, int((total - side) * 0.58), total - side - int((total - side) * 0.58)])
+            self.table.setFocus()
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self.a_readmode.isChecked():
@@ -676,46 +783,31 @@ class MainWindow(QMainWindow):
             self.cites.reload()
         elif w is self.graph:
             self.graph.rebuild()
-        elif w is self.collection and self.collection.list_id is not None:
-            self.collection.load(self.collection.list_id)
-        elif w is self.review and self.review.list_id is not None:
-            self.review.load(self.review.list_id)
+        elif w in (self.collection, self.review):
+            if not self._need_collection():
+                self.right.blockSignals(True)
+                self.right.setCurrentWidget(self.details)
+                self.right.blockSignals(False)
+            elif w is self.collection:
+                self.collection.load(self.collection.list_id)
+            else:
+                self.review.load(self.review.list_id)
         elif w is self.details and self.details.paper:
             self.details.reload_links()
 
-    def _show_reader(self):
-        """Show the PDF pane below the table and start a reading session."""
-        if not self.reader_box.isVisible():
-            self.reader_box.show()
-            total = sum(self.center.sizes()) or self.center.height() or 900
-            self.center.setSizes([max(int(total * 0.3), 160), total - max(int(total * 0.3), 160)])
-            self._toggle_table(True)
-        p = self.viewer.paper
-        if p:
-            self.reader_title.setText(f"<b>{p.title[:90]}</b> · {p.first_author.split(',')[0] if p.first_author else ''} {p.year or ''}")
-        self.viewer.start_session()
-        if self.right.currentWidget() not in (self.viewer.notes_box, self.viewer.hl_box, self.ai):
-            self.right.setCurrentWidget(self.viewer.notes_box)
+    def _show_reader(self, keep_tab: bool = False):
+        """Enter read mode for the paper loaded in the viewer."""
+        self.toggle_read_mode(True, keep_tab=keep_tab)
 
     def _close_reader(self):
-        self.viewer.hide_reader()
-        self.reader_box.hide()
-        if self.a_readmode.isChecked():
-            self.toggle_read_mode(False)
-        self._toggle_table(True)
-        self.right.setCurrentWidget(self.details)
+        self.toggle_read_mode(False)
 
     def _open_reader(self, paper: Paper | None):
         if not paper:
             return
-        if not paper.file_path:
-            if QMessageBox.question(self, "No PDF", "This record has no PDF yet. Attach one now?") == QMessageBox.Yes:
-                self._attach_pdf()
-            return
-        self._show_reader()
-        if paper.status == "to_read":
-            self.db.update_paper(paper.id, status="reading")
-            self._after_save(paper.id)
+        if not self.viewer.paper or self.viewer.paper.id != paper.id:
+            self.viewer.load(paper)
+        self.toggle_read_mode(True)
 
     def _open_external(self):
         p = self.table.current_paper()
@@ -842,9 +934,7 @@ class MainWindow(QMainWindow):
         self.ai.set_paper(p)
         if p.has_pdf:
             self.viewer.load(p)
-            cur = self.right.currentWidget()
-            self._show_reader()
-            self.right.setCurrentWidget(cur)
+            self._show_reader(keep_tab=True)
 
     def _batch_edit(self):
         sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
@@ -963,28 +1053,29 @@ class MainWindow(QMainWindow):
             self._status(f"Imported {len(d.imported)} paper(s) from the proceedings.")
 
     def _redetect_meta(self):
-        self.details.flush()
-        sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
-        n = 0
-        for p in sel:
-            if p and library.redetect_metadata(self.db, p.id, force=True):
-                n += 1
-        self._refresh_all(keep_id=sel[0].id if sel else None)
-        self._status(f"Metadata re-detected for {n} paper(s).")
+        self._fix_details(selected_only=True)
 
     def _fix_titles(self):
+        self._fix_details(selected_only=False)
+
+    def _fix_details(self, selected_only: bool):
         self.details.flush()
-        bad = library.papers_with_bad_titles(self.db)
-        if not bad:
-            QMessageBox.information(self, "Titles", "No junk titles found.")
+        if selected_only:
+            papers = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
+        else:
+            papers = self.db.list_papers()
+        papers = [p for p in papers if p]
+        if not papers:
             return
-        names = "\n".join(f"• {p.title[:70]}" for p in bad[:15]) + ("\n…" if len(bad) > 15 else "")
-        if QMessageBox.question(self, "Fix titles", f"{len(bad)} paper(s) have a file-name-like title:\n\n{names}\n\nRe-detect title and authors from the PDF text?") != QMessageBox.Yes:
-            return
-        n = sum(1 for p in bad if library.redetect_metadata(self.db, p.id, force=False))
-        references.rematch(self.db)
-        self._refresh_all()
-        self._status(f"Re-detected {n} of {len(bad)} titles.")
+        from meinkorpus.ui.metafix_dialog import MetaFixDialog
+        d = MetaFixDialog(self.db, papers, self, whole_library=not selected_only)
+        if d.exec() == MetaFixDialog.Accepted and d.applied:
+            try:
+                references.rematch(self.db)
+            except Exception:  # noqa: BLE001
+                pass
+            self._refresh_all(keep_id=papers[0].id)
+            self._status(f"Details corrected for {d.applied} paper(s).")
 
     def _find_dupes(self):
         self.details.flush()
@@ -1097,6 +1188,18 @@ class MainWindow(QMainWindow):
     def _save_as(self, title: str, default: str, filt: str) -> Path | None:
         fn, _ = QFileDialog.getSaveFileName(self, title, str(Path.home() / default), filt)
         return Path(fn) if fn else None
+
+    def _export_custom(self):
+        self.details.flush()
+        self.viewer.rich.flush()
+        sel = [p.id for p in self.table.selected_papers()]
+        if len(sel) <= 1:
+            sel = [self.table.model_.paper_at(self.table.proxy.mapToSource(self.table.proxy.index(r, 0)).row()).id
+                   for r in range(self.table.proxy.rowCount())]
+        from meinkorpus.ui.export_dialog import ExportDialog
+        d = ExportDialog(self.db, sel, self)
+        if d.exec() == ExportDialog.Accepted and d.written:
+            self._status(f"Exported → {d.written}")
 
     def _export_refs(self, fmt: str):
         papers = self._scope()

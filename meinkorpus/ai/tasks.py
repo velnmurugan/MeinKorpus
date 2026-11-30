@@ -41,6 +41,14 @@ class Result:
     rewritten: str = ""        # standalone form of a follow-up question (empty if unchanged)
 
 
+def _system(cfg: AIConfig) -> str:
+    prof = (getattr(cfg, "profile", "") or "").strip()
+    if not prof:
+        return SYSTEM
+    return (SYSTEM + " About the reader (use this only to choose emphasis, examples and what counts as relevant; it is "
+            "never a source of facts and must not be cited): " + prof[:400])
+
+
 def _passages(chunks: list[Chunk], db: Database, with_key: bool) -> str:
     out = []
     for c in chunks:
@@ -82,7 +90,7 @@ def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper:
         + ("NOTE: only the first pages fit; say so in one line at the end.\n" if truncated else "")
         + f"\n{body}"
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
                        num_ctx=cfg.num_ctx, temperature=cfg.temperature, on_token=on_token)
     ev = [Chunk(0, paper.id, i, t) for i, t in sel]
     return Result(text, ev, task="summary", scope=paper.title)
@@ -125,7 +133,7 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
         + "A partial answer with citations is always better than this escape sentence.\n\n"
         + f"QUESTION: {question}" + (f"\n(standalone form: {rewritten})" if rewritten else "")
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)
     return Result(text, chunks, task="ask", scope=question, rewritten=rewritten)
 
@@ -146,7 +154,7 @@ def claim_check(db: Database, client: OllamaClient, cfg: AIConfig, claim: str, p
         "### @bibkey — VERDICT\nWarrant: one or two sentences explaining why, each ending with [@bibkey, p. N].\n\n"
         + _passages(chunks, db, True)
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 12288), temperature=0.1, on_token=on_token)
     return Result(text, chunks, task="claim", scope=claim)
 
@@ -165,7 +173,7 @@ def suggest_questions(db: Database, client: OllamaClient, cfg: AIConfig, paper: 
         "(research question, method, key result with numbers, limitation, implication). Format strictly:\n"
         "Q: <question>\nA: <short answer> [p. N]\n\n" + body
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
                        num_ctx=cfg.num_ctx, temperature=0.3, on_token=on_token)
     return Result(text, [Chunk(0, paper.id, i, t) for i, t in sel], task="questions", scope=paper.title)
 

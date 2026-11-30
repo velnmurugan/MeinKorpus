@@ -30,6 +30,7 @@ class AIConfig:
     temperature: float = 0.2
     chunk_tokens: int = 350
     top_k: int = 6
+    profile: str = ""          # a few words about the reader / project, added to the system prompt (max 400 chars)
 
     @classmethod
     def load(cls, db: Database) -> "AIConfig":
@@ -42,6 +43,7 @@ class AIConfig:
         c.num_ctx = int(db.get_setting("ai_num_ctx", str(c.num_ctx)))
         c.temperature = float(db.get_setting("ai_temperature", str(c.temperature)))
         c.top_k = int(db.get_setting("ai_top_k", str(c.top_k)))
+        c.profile = (db.get_setting("ai_profile", "") or "")[:400]
         return c
 
     def save(self, db: Database) -> None:
@@ -53,3 +55,4 @@ class AIConfig:
         db.set_setting("ai_num_ctx", str(self.num_ctx))
         db.set_setting("ai_temperature", str(self.temperature))
         db.set_setting("ai_top_k", str(self.top_k))
+        db.set_setting("ai_profile", (self.profile or "").strip()[:400])

@@ -86,7 +86,7 @@ class PaperModel(QAbstractTableModel):
             if c == C_READ:
                 return (p.read_at or "")[:10]
         if role == SORT_ROLE:
-            return {C_DOT: p.status, C_TITLE: p.title.lower(), C_AUTHORS: p.authors.lower(), C_YEAR: p.year or 0,
+            return {C_DOT: p.status, C_TITLE: p.title.lower(), C_AUTHORS: _short_authors(p.authors).lower(), C_YEAR: p.year or 0,
                     C_VENUE: p.venue.lower(), C_STATUS: list(STATUS_LABELS).index(p.status), C_PRIO: p.priority,
                     C_RATING: p.rating, C_TAGS: ", ".join(p.tags).lower(), C_CITED: self.cited.get(p.id, 0),
                     C_DEPTH: sum(1 for k in FACETS if self.facets.get(p.id, {}).get(k)),
@@ -132,13 +132,8 @@ class PaperModel(QAbstractTableModel):
 
 
 def _short_authors(a: str) -> str:
-    parts = [x.strip() for x in a.split(";") if x.strip()]
-    last = lambda x: x.split(",")[0].strip() if "," in x else (x.split()[-1] if x.split() else x)
-    if not parts:
-        return ""
-    if len(parts) <= 2:
-        return " & ".join(last(x) for x in parts)
-    return f"{last(parts[0])} et al."
+    from meinkorpus.core import metafix
+    return metafix.short_authors(a)
 
 
 class PaperTable(QTableView):
@@ -185,11 +180,14 @@ class PaperTable(QTableView):
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setMinimumSectionSize(22)
         hh.setSectionsMovable(True)
-        for c, w in ((C_DOT, 22), (C_AUTHORS, 130), (C_YEAR, 48), (C_VENUE, 140), (C_STATUS, 66), (C_DEPTH, 78), (C_PRIO, 60),
-                     (C_RATING, 62), (C_TAGS, 150), (C_CITED, 60), (C_PAGES, 48), (C_ADDED, 80), (C_READ, 80)):
+        self._w = {C_DOT: 22, C_AUTHORS: 130, C_YEAR: 48, C_VENUE: 140, C_STATUS: 66, C_DEPTH: 78, C_PRIO: 60,
+                   C_RATING: 62, C_TAGS: 150, C_CITED: 60, C_PAGES: 48, C_ADDED: 80, C_READ: 80}
+        for c, w in self._w.items():
             self.setColumnWidth(c, w)
+        self._user_hidden = set(DEFAULT_HIDDEN)
         for c in DEFAULT_HIDDEN:
             self.setColumnHidden(c, True)
+        hh.sectionResized.connect(lambda c, _o, n: self._w.__setitem__(c, n) if n > 0 and c != C_TITLE and c in self._w else None)
         hh.setContextMenuPolicy(Qt.CustomContextMenu)
         hh.customContextMenuRequested.connect(self._header_menu)
         self.selectionModel().currentRowChanged.connect(self._on_row)
@@ -203,9 +201,28 @@ class PaperTable(QTableView):
         m = QMenu(self)
         for c in range(C_AUTHORS, len(COLS)):
             a = QAction(COLS[c], self, checkable=True, checked=not self.isColumnHidden(c))
-            a.toggled.connect(lambda on, col=c: self.setColumnHidden(col, not on))
+            a.setChecked(c not in self._user_hidden)
+            a.toggled.connect(lambda on, col=c: (self._user_hidden.discard(col) if on else self._user_hidden.add(col), self._fit_columns()))
             m.addAction(a)
         m.exec(self.horizontalHeader().mapToGlobal(pos))
+
+    def _fit_columns(self):
+        """The title keeps at least ~340 px: less important columns step aside when the list is narrow."""
+        avail = self.viewport().width()
+        show = [c for c in self._w if c not in self._user_hidden]
+        for c in (C_ADDED, C_CITED, C_RATING, C_PRIO, C_READ, C_PAGES, C_VENUE, C_DEPTH, C_TAGS, C_STATUS):
+            if avail - sum(self._w[x] for x in show) >= 340:
+                break
+            if c in show:
+                show.remove(c)
+        for c in self._w:
+            hide = c not in show
+            if self.isColumnHidden(c) != hide:
+                self.setColumnHidden(c, hide)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_columns()
 
     def reload(self, keep_id: int | None = None) -> None:
         cur = keep_id if keep_id is not None else (self.current_paper().id if self.current_paper() else None)

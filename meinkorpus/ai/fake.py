@@ -45,7 +45,12 @@ class FakeClient:
         self.calls.append({"model": model, "prompt": prompt})
         # echo the first passage with its citation so verification has something to match
         m = re.search(r"PASSAGE (\[[^\]]+\])\n(.+?)(?:\n\n|\Z)", prompt, re.S)
-        if "VERDICT: include | exclude | unsure" in prompt:
+        if "Extract its bibliographic details" in prompt:
+            import re as _re
+            page = prompt.split("FIRST PAGE:\n", 1)[-1]
+            lines = [l.strip() for l in page.splitlines() if l.strip()]
+            text = '{"title": "%s", "authors": [], "year": null, "venue": ""}' % (lines[0].replace('"', "") if lines else "")
+        elif "VERDICT: include | exclude | unsure" in prompt:
             text = "VERDICT: include\nREASON: The abstract reports an empirical study on the topic."
         elif "self-test questions" in prompt:
             text = "Q: What is the main finding?\nA: The main finding is X [p. 1]\n\nQ: Which method?\nA: A survey [p. 2]\n"

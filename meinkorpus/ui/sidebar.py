@@ -52,11 +52,6 @@ class Sidebar(QTreeWidget):
             it = self._leaf(lib, lab, "tasks", None)
             if tc["overdue"]:
                 it.setForeground(0, QColor("#c0392b"))
-        due = self.db.due_count()
-        it = self._leaf(lib, f"⟳ Review due ({due})", "review", None)
-        it.setToolTip(0, "Self-test questions due today — click to start a review session")
-        if due:
-            it.setForeground(0, QColor("#c0392b"))
 
         tags = self._section("TAGS")
         quick = [q.lower() for q in self.db.quick_tags()]

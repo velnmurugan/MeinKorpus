@@ -1,6 +1,8 @@
 """Reader: toolbar + annotatable PDF view | side panel (highlights & notes, live notes editor)."""
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence
 from PySide6.QtWidgets import (
@@ -36,6 +38,42 @@ class _AnnotDialog(QDialog):
         (self.comment if not text_editable else self.text).setFocus()
 
 
+_STD_HEADINGS = re.compile(r"^(abstract|introduction|related work|background|literature review|methods?|methodology|materials and methods|"
+                           r"experiments?|experimental setup|results?|results and discussion|evaluation|discussion|limitations?|"
+                           r"conclusions?|conclusion and future work|future work|acknowledge?ments?|references|bibliography|"
+                           r"appendix( [a-z])?|zusammenfassung|einleitung|methode|ergebnisse|diskussion|fazit|literatur)$", re.I)
+_NUM_HEADING = re.compile(r"^(\d{1,2})((?:\.\d{1,2}){0,2})\.?\s+([A-ZÄÖÜ][^\n]{2,80})$")
+
+
+def detect_headings(pages: list[str]) -> list[tuple[int, str, int]]:
+    """(level, title, page) for section headings recognised in the page text (numbered or standard names)."""
+    out: list[tuple[int, str, int]] = []
+    top = 0
+    seen: set[str] = set()
+    for pg, text in enumerate(pages):
+        for raw in (text or "").splitlines():
+            l = " ".join(raw.split())
+            if not (3 <= len(l) <= 90):
+                continue
+            m = _NUM_HEADING.match(l)
+            if m:
+                n, sub, title = int(m.group(1)), m.group(2), m.group(3)
+                if title.endswith((".", ",", ";")) or len(title.split()) > 12 or re.search(r"\d{4}|\bet al\b|[=<>]", title):
+                    continue
+                if not sub:
+                    if n != top + 1:
+                        continue
+                    top = n
+                    out.append((1, f"{n} {title}", pg))
+                elif n == top:
+                    out.append((2, f"{n}{sub} {title}", pg))
+                continue
+            if _STD_HEADINGS.match(l) and l.lower() not in seen:
+                seen.add(l.lower())
+                out.append((1, l.title() if l.isupper() else l, pg))
+    return out if len(out) >= 2 else []
+
+
 class PdfViewer(QWidget):
     page_changed = Signal(int)
     notes_changed = Signal(int, str)     # paper id, notes text (for syncing the Details pane)
@@ -64,7 +102,7 @@ class PdfViewer(QWidget):
         self.outline.hide()
         self.a_outline = QAction("Outline", self, checkable=True, toolTip="Show the PDF's section outline (O)")
         self.a_outline.setShortcut(QKeySequence("O"))
-        self.a_outline.toggled.connect(self.outline.setVisible)
+        self.a_outline.toggled.connect(self._toggle_outline)
         self.tb2.addSeparator()
         self.tb2.addAction(self.a_outline)
 
@@ -241,9 +279,16 @@ class PdfViewer(QWidget):
         self._session_hl = 0
         self.hl_list.clear()
         self._loading = True
-        if not paper or not paper.abs_path.exists():
-            self.view.load(None)
+        if paper:
+            self.rich.set_markdown(paper.notes, f"last change {paper.updated_at[:16].replace('T', ' ')}")
+            self.notes_title.setText(f"<b>Notes</b> — {paper.first_author_last} ({paper.year or 'n.d.'}) {paper.title[:50]}")
+        else:
             self.rich.set_markdown("")
+            self.notes_title.setText("<b>Notes</b>")
+        self.rich.setEnabled(paper is not None)
+        if not paper or not paper.file_path or not paper.abs_path.exists():
+            self.view.load(None)
+            self.outline.clear()
             self.page_total.setText(" / 0 ")
             self._loading = False
             return
@@ -252,8 +297,6 @@ class PdfViewer(QWidget):
         n = self.view.page_count()
         self.page_box.setMaximum(max(1, n))
         self.page_total.setText(f" / {n} ")
-        self.rich.set_markdown(paper.notes, f"notes of: {paper.title[:60]} · last change {paper.updated_at[:16]}")
-        self.notes_title.setText(f"<b>Notes</b> — {paper.first_author.split(',')[0] if paper.first_author else ''} ({paper.year or 'n.d.'})")
         self._loading = False
         if paper.last_page and paper.last_page < n:
             QTimer.singleShot(0, lambda: self.go_to(paper.last_page))
@@ -282,7 +325,16 @@ class PdfViewer(QWidget):
                 node.setToolTip(0, f"p.{page + 1}" if page is not None else "")
         add(self.outline.invisibleRootItem(), outlines)
         if self.outline.topLevelItemCount() == 0:
-            QTreeWidgetItem(self.outline, ["(no outline in this PDF)"])
+            # no bookmarks in the file: build the outline from the section headings found in the text
+            parent = None
+            for level, title, page in detect_headings(self.db.text_of(paper.id) if self.db.has_text(paper.id) else []):
+                node = QTreeWidgetItem(parent if (level > 1 and parent is not None) else self.outline, [title])
+                node.setData(0, Qt.UserRole, page)
+                node.setToolTip(0, f"p.{page + 1}")
+                if level == 1:
+                    parent = node
+        if self.outline.topLevelItemCount() == 0:
+            QTreeWidgetItem(self.outline, ["(no sections found in this PDF)"])
         self.outline.expandToDepth(1)
 
     def _save_position(self) -> None:
@@ -312,14 +364,25 @@ class PdfViewer(QWidget):
         """Called when the Details pane changed the notes."""
         self.rich.set_external(text)
 
-    def enter_read_mode(self, on: bool) -> None:
-        """Read mode: outline hidden."""
-        total = sum(self.split.sizes()) or 1000
+    def _toggle_outline(self, on: bool) -> None:
+        self.outline.setVisible(on)
         if on:
-            self._pre_sizes = self.split.sizes()
-            self.split.setSizes([0, total])
-        else:
-            self.split.setSizes(getattr(self, "_pre_sizes", None) or [180, total - 180])
+            total = max(400, self.split.width())
+            w = min(260, total // 3)
+            self.split.setSizes([w, total - w])
+
+    def set_compact(self, on: bool) -> None:
+        """Preview (compact): no annotation tools, no outline. Read mode: everything."""
+        self.tb1.setVisible(not on)
+        self.a_hl_sel.setVisible(not on)
+        self.a_outline.setVisible(not on)
+        if on:
+            self.a_select.trigger()
+            self.a_outline.setChecked(False)
+        self.find.setMaximumWidth(120 if on else 200)
+
+    def enter_read_mode(self, on: bool) -> None:      # kept for compatibility
+        pass
 
     def flush(self) -> None:
         self.rich.flush()
