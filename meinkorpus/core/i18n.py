@@ -172,12 +172,55 @@ DE.update({
     "Whole library": "Ganze Bibliothek", "Choose papers…": "Paper auswählen…", "paper(s) with PDF": "Paper mit PDF",
 })
 
+from meinkorpus.core.i18n_de import DE_MORE, DE_TMPL  # noqa: E402
+
+for _k, _v in DE_MORE.items():
+    DE.setdefault(_k, _v)
+DE.pop("Fit width", None) if False else None
+_PATTERNS: list = []
+
+
+def _compile() -> None:
+    import re
+    for en, de in DE_TMPL.items():
+        if "{}" not in en:
+            DE.setdefault(en, de)
+            continue
+        rx = "(.*?)".join(re.escape(part) for part in en.split("{}"))
+        lit = len(en.replace("{}", "").strip())
+        if en.startswith("{} ") and en[3:4].isalpha() and lit < 14:      # short templates: the first value must be a number, or free text would match
+            rx = r"(\d[\d.,/]*)" + rx[len("(.*?)"):]
+        _PATTERNS.append((re.compile("^" + rx + "$", re.S), de, en.split("{}")[0], lit))
+    _PATTERNS.sort(key=lambda t: -t[3])          # most specific template first
+
+
+_compile()
+_CACHE: dict[str, str] = {}
+
 
 def tr(text: str) -> str:
     """Translate one interface string (exact match); unknown strings are returned unchanged."""
-    if _lang != "de" or not text:
+    if _lang != "de" or not text or not isinstance(text, str):
         return text
-    return DE.get(text, text)
+    hit = DE.get(text)
+    if hit is not None:
+        return hit
+    if len(text) > 600 or text in _CACHE:
+        return _CACHE.get(text, text)
+    out = text
+    for rx, de, head, _n in _PATTERNS:
+        if head and not text.startswith(head):
+            continue
+        m = rx.match(text)
+        if m:
+            try:
+                out = de.format(*m.groups())
+            except Exception:  # noqa: BLE001
+                out = text
+            break
+    if len(_CACHE) < 5000:
+        _CACHE[text] = out
+    return out
 
 
 def translate_widget(root) -> None:
@@ -200,8 +243,12 @@ def translate_widget(root) -> None:
             return
         seen.add(id(a))
         t = a.text()
-        if t in DE:
-            a.setText(DE[t])
+        if tr(t) != t:
+            a.setText(tr(t))
+        for get, put in ((a.toolTip, a.setToolTip), (a.statusTip, a.setStatusTip)):
+            v = get()
+            if v and tr(v) != v:
+                put(tr(v))
         if a.menu():
             do(a.menu())
 
@@ -210,51 +257,57 @@ def translate_widget(root) -> None:
             if isinstance(w, QTabWidget):
                 for i in range(w.count()):
                     t = w.tabText(i)
-                    if t in DE:
-                        w.setTabText(i, DE[t])
+                    if tr(t) != t:
+                        w.setTabText(i, tr(t))
             elif isinstance(w, QAbstractButton):
                 t = w.text()
-                if t in DE:
-                    w.setText(DE[t])
+                if tr(t) != t:
+                    w.setText(tr(t))
             elif isinstance(w, QLabel):
                 t = w.text()
-                if t in DE:
-                    w.setText(DE[t])
+                if tr(t) != t:
+                    w.setText(tr(t))
             elif isinstance(w, QGroupBox):
                 t = w.title()
-                if t in DE:
-                    w.setTitle(DE[t])
+                if tr(t) != t:
+                    w.setTitle(tr(t))
             elif isinstance(w, QMenu):
                 t = w.title()
-                if t in DE:
-                    w.setTitle(DE[t])
+                if tr(t) != t:
+                    w.setTitle(tr(t))
             from PySide6.QtWidgets import QDialog, QLineEdit, QPlainTextEdit, QTableWidget, QTextEdit, QTreeWidget
             if isinstance(w, (QLineEdit, QPlainTextEdit, QTextEdit)):
                 t = w.placeholderText()
-                if t in DE:
-                    w.setPlaceholderText(DE[t])
+                if tr(t) != t:
+                    w.setPlaceholderText(tr(t))
             elif isinstance(w, QTreeWidget):
                 h = w.headerItem()
                 for i in range(w.columnCount()):
-                    if h.text(i) in DE:
-                        h.setText(i, DE[h.text(i)])
+                    if tr(h.text(i)) != h.text(i):
+                        h.setText(i, tr(h.text(i)))
             elif isinstance(w, QTableWidget):
                 for i in range(w.columnCount()):
                     h = w.horizontalHeaderItem(i)
                     if h is not None and h.text() in DE:
                         h.setText(DE[h.text()])
-            if isinstance(w, QDialog) and w.windowTitle() in DE:
-                w.setWindowTitle(DE[w.windowTitle()])
+            if isinstance(w, QDialog) and tr(w.windowTitle()) != w.windowTitle():
+                w.setWindowTitle(tr(w.windowTitle()))
             try:
                 tip = w.toolTip()
-                if tip and tip in DE:
-                    w.setToolTip(DE[tip])
+                if tip and tr(tip) != tip:
+                    w.setToolTip(tr(tip))
             except Exception:  # noqa: BLE001
                 pass
             for a in actions_of(w):
                 do_action(a)
             if isinstance(w, QComboBox):
-                return                      # combo items carry data used by the program: never translate
+                if not w.isEditable():      # only the shown text changes; items that carry data keep it
+                    for i in range(w.count()):
+                        if w.itemData(i) is not None or w.property("mk_translate"):
+                            t = w.itemText(i)
+                            if tr(t) != t:
+                                w.setItemText(i, tr(t))
+                return
             for c in w.findChildren(QWidget, options=__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.FindDirectChildrenOnly):
                 do(c)
         except RuntimeError:
@@ -267,13 +320,74 @@ def install(app) -> None:
     if _lang != "de":
         return
     from PySide6.QtCore import QEvent, QObject
-    from PySide6.QtWidgets import QDialog, QMenu
+    from PySide6.QtWidgets import (QAbstractButton, QComboBox, QDialog, QGroupBox, QLabel, QLineEdit, QMenu, QTabWidget,
+                                   QTableWidget, QTreeWidget)
 
     class _Filter(QObject):
         def eventFilter(self, obj, ev):
-            if ev.type() == QEvent.Show and isinstance(obj, (QDialog, QMenu)):
-                translate_widget(obj)
+            if ev.type() == QEvent.Show:
+                if isinstance(obj, (QDialog, QMenu)):
+                    translate_widget(obj)
+                elif isinstance(obj, (QLabel, QAbstractButton, QLineEdit, QComboBox, QTabWidget, QGroupBox, QTreeWidget, QTableWidget)):
+                    translate_widget(obj)
             return False
+    _patch()
     f = _Filter(app)
     app.installEventFilter(f)
     app._mk_i18n_filter = f
+
+
+def _patch() -> None:
+    """Texts set after a window is shown (status lines, message boxes, tooltips) go through tr() too."""
+    from PySide6 import QtGui, QtWidgets as W
+
+    def wrap(cls, name, idx=(0,)):
+        orig = getattr(cls, name, None)
+        if orig is None or getattr(orig, "_mk", False):
+            return
+
+        def f(self, *a, **k):
+            a = list(a)
+            for i in idx:
+                if i < len(a) and isinstance(a[i], str):
+                    a[i] = tr(a[i])
+            return orig(self, *a, **k)
+        f._mk = True
+        setattr(cls, name, f)
+
+    def wrap_static(cls, name, idx):
+        orig = getattr(cls, name, None)
+        if orig is None or getattr(orig, "_mk", False):
+            return
+
+        def f(*a, **k):
+            a = list(a)
+            for i in idx:
+                if i < len(a) and isinstance(a[i], str):
+                    a[i] = tr(a[i])
+            for key in ("caption", "title", "text", "label"):
+                if isinstance(k.get(key), str):
+                    k[key] = tr(k[key])
+            return orig(*a, **k)
+        f._mk = True
+        setattr(cls, name, staticmethod(f))
+
+    for cls in (W.QLabel, W.QAbstractButton, W.QPushButton, W.QToolButton, W.QCheckBox, W.QRadioButton, QtGui.QAction):
+        wrap(cls, "setText")
+    for cls in (W.QWidget, QtGui.QAction, W.QLabel, W.QPushButton, W.QToolButton, W.QLineEdit, W.QComboBox, W.QCheckBox):
+        wrap(cls, "setToolTip")
+    for cls in (W.QLineEdit, W.QPlainTextEdit, W.QTextEdit):
+        wrap(cls, "setPlaceholderText")
+    for cls in (W.QWidget, W.QDialog, W.QMainWindow):
+        wrap(cls, "setWindowTitle")
+    wrap(W.QTabWidget, "setTabText", (1,))
+    wrap(W.QStatusBar, "showMessage")
+    wrap(W.QProgressDialog, "setLabelText")
+    wrap(W.QGroupBox, "setTitle")
+    wrap(W.QTreeWidgetItem, "setToolTip", (1,))
+    for name in ("information", "warning", "question", "critical", "about"):
+        wrap_static(W.QMessageBox, name, (1, 2))
+    for name in ("getText", "getInt", "getItem", "getMultiLineText", "getDouble"):
+        wrap_static(W.QInputDialog, name, (1, 2))
+    for name in ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory"):
+        wrap_static(W.QFileDialog, name, (1,))

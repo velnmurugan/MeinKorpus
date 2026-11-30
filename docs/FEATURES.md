@@ -12,7 +12,7 @@ you own. The optional AI features run a local model on your own GPU through Olla
 
 **✨ marks everything the local model produced or will produce** — buttons, the AI tab, answers, drafts and AI-filled fields. A value that starts with ✨ has not been checked by you yet; delete the symbol once you have.
 
-**Language (View → Language → English / Deutsch).** In German mode the interface is German (restart to apply it everywhere) and the model answers in German even when the papers are English. Questions asked in German are translated to English for the search, quotations and technical terms stay in the original language. Not every label is translated yet; untranslated ones stay English.
+**Language (View → Language → English / Deutsch).** Switching restarts the app. In German mode the whole interface (menus, tabs, dialogs, tooltips, status messages) is German and the model answers in German even when the papers are English. Questions asked in German are translated to English for the search, quotations and technical terms stay in the original language. Your own content (field names, tags, notes, templates already inserted) is never translated.
 
 **Tools menu**
 

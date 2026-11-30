@@ -85,6 +85,7 @@ class CollectionPane(QWidget):
         self.ev_filter.textChanged.connect(self._fill_evidence)
         self.ev_group = QComboBox()
         self.ev_group.addItems(["Group by paper", "Group by facet"])
+        self.ev_group.setProperty("mk_translate", True)
         self.ev_group.currentIndexChanged.connect(self._fill_evidence)
         row.addWidget(self.ev_filter, 1)
         row.addWidget(self.ev_group)

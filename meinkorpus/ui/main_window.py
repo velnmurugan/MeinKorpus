@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QSpinBox, QSplitter, QInputDialog, QStackedWidget, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
+from meinkorpus.core.i18n import tr as _i18n_tr
 from meinkorpus import APP_NAME, __version__
 from meinkorpus.core import cite, citations, exporters, importers, library, notes, paths, pdfannots, references
 from meinkorpus.core.db import STATUS_LABELS, Database, Paper
@@ -61,7 +62,7 @@ class MainWindow(QMainWindow):
         self.year_to = QSpinBox()
         for sb in (self.year_from, self.year_to):
             sb.setRange(0, 2100)
-            sb.setSpecialValueText("any")
+            sb.setSpecialValueText(_i18n_tr("any"))
             sb.setKeyboardTracking(False)
             sb.valueChanged.connect(self._apply_filter)
         self.sort_hint = QLabel("")
@@ -325,7 +326,7 @@ class MainWindow(QMainWindow):
             p.addAction(a)
         p.addSeparator()
         for key, label in STATUS_LABELS.items():
-            p.addAction(QAction(f"Mark as {label}", self, triggered=lambda _, k=key: self._set_status(k)))
+            p.addAction(QAction(_i18n_tr("Mark as {}").format(_i18n_tr(label)), self, triggered=lambda _, k=key: self._set_status(k)))
         p.addSeparator()
         p.addAction(self.a_detect)
         p.addAction(self.a_refs)
@@ -1062,11 +1063,25 @@ class MainWindow(QMainWindow):
 
     def _set_language(self, code: str):
         from meinkorpus.core import i18n
+        if code == i18n.language():
+            return
         i18n.save(self.db, code)
-        QMessageBox.information(self, "Language / Sprache",
-                                "AI answers are in German from now on. The interface switches to German after a restart of MeinKorpus."
-                                if code == "de" else
-                                "AI answers are in English from now on. The interface switches to English after a restart of MeinKorpus.")
+        msg = ("Sprache: Deutsch. MeinKorpus wird jetzt neu gestartet, damit die gesamte Oberfläche deutsch ist.\n\nJetzt neu starten?"
+               if code == "de" else
+               "Language: English. MeinKorpus restarts now so that the whole interface is English.\n\nRestart now?")
+        if QMessageBox.question(self, "Language / Sprache", msg) != QMessageBox.Yes:
+            return
+        import sys
+        from PySide6.QtCore import QProcess
+        from PySide6.QtWidgets import QApplication
+        self.details.flush()
+        try:
+            self.viewer.rich.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        args = sys.argv[1:] if getattr(sys, "frozen", False) else ["-m", "meinkorpus"] + sys.argv[1:]
+        QProcess.startDetached(sys.executable, args)
+        QApplication.quit()
 
     def _show_picker(self):
         if not hasattr(self, "_picker"):
@@ -1439,7 +1454,7 @@ class MainWindow(QMainWindow):
         self._status(f"Backup with {n} files → {path}")
 
     def _about(self):
-        QMessageBox.about(self, f"About {APP_NAME}",
+        QMessageBox.about(self, f"{_i18n_tr('About')} {APP_NAME}",
                           f"<b>{APP_NAME}</b> {__version__}<br>Offline paper library — PDFs, tags, collections, notes, highlights, "
                           f"review matrix, citation graph.<br>No network access. Data folder:<br><code>{paths.data_dir()}</code>")
 

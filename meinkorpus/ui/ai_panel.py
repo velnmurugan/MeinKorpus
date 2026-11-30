@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.ai import chat as chatmod, index, setup, tasks, verify
 from meinkorpus.ai.config import EMBED_PRESETS, GEN_PRESETS, AIConfig
 from meinkorpus.ai.ollama import AIError, OllamaClient
@@ -476,7 +477,7 @@ class AIPanel(QWidget):
                 desc = (f"tags {', '.join(sorted(self._tags))}: {len(ids)} papers" if self._tags else "choose tags ▾")
             else:
                 desc = f"whole library: {len(ids)} papers with PDF"
-            self.header.setText(f"{cfg.gen_model} · {cfg.num_ctx} ctx · scope → {desc}")
+            self.header.setText(f"{cfg.gen_model} · {cfg.num_ctx} ctx · {tr('scope')} → {tr(desc)}")
             self.b_summary.setEnabled(kind == "paper" and self.paper is not None)
             self.b_questions.setEnabled(kind == "paper" and self.paper is not None)
         for b in (self.b_ask, self.b_claim, self.b_index):
@@ -598,14 +599,14 @@ class AIPanel(QWidget):
         # make citations clickable
         html = verify.CITE.sub(lambda m: f'<a href="cite:{m.group(1) or ""}:{m.group(2)}" style="color:#2f6fdb;text-decoration:none">{m.group(0)}</a>', html)
         bad = total - ok
-        short = f"{ok}/{total} sentences supported" + (f", {bad} to verify (red/yellow)" if bad else "") + f" · {el}s"
+        short = tr(f"{ok}/{total} sentences supported" + (f", {bad} to verify (red/yellow)" if bad else "") + f" · {el}s")
         if res.rewritten:
-            html = f"<p style='color:#607d8b;font-size:10px;margin:0'>understood as: {html_escape(res.rewritten)}</p>" + html
+            html = f"<p style='color:#607d8b;font-size:10px;margin:0'>{tr('understood as')}: {html_escape(res.rewritten)}</p>" + html
         if res.evidence:
             pages = sorted({(c.paper_id, c.page + 1) for c in res.evidence})
             multi = len({p for p, _ in pages}) > 1
             lab = ", ".join((f"{self.db.get_paper(p).bibkey} p.{pg}" if multi else f"p.{pg}") for p, pg in pages)
-            html += f"<p style='color:#90a4ae;font-size:10px;margin:4px 0 0 0'>retrieved {len(res.evidence)} passages: {html_escape(lab)}</p>"
+            html += f"<p style='color:#90a4ae;font-size:10px;margin:4px 0 0 0'>{tr('retrieved passages')} ({len(res.evidence)}): {html_escape(lab)}</p>"
         if self.chat_id is not None:
             chatmod.add_message(self.db, self.chat_id, "assistant", res.text, task=res.task, html=html, evidence=res.evidence, verdict=short)
         self._render()

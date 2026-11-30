@@ -145,6 +145,7 @@ class GraphView(QWidget):
         bar.addWidget(self.mode)
         self.scope = QComboBox()
         self.scope.addItems(["Whole library", "Selected paper: direct links", "Selected paper: 2 hops"])
+        self.scope.setProperty("mk_translate", True)
         self.scope.setToolTip("Select a paper in the table, then restrict the graph to its neighbourhood")
         self.scope.currentIndexChanged.connect(self.rebuild)
         self.ext = QComboBox()

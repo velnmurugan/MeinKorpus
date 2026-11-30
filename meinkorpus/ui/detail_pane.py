@@ -858,6 +858,7 @@ class _LinkDialog(QDialog):
         row = QHBoxLayout()
         self.direction = QComboBox()
         self.direction.addItems(["This paper →", "← This paper"])
+        self.direction.setProperty("mk_translate", True)
         self.relation = QComboBox()
         for k, v in RELATIONS.items():
             self.relation.addItem(v, k)

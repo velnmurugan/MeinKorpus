@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core.db import FACETS, Database, Paper
 from meinkorpus.ui.pdf_view import Annot, PdfView
 from meinkorpus.ui.rich_notes import RichNotes
@@ -193,7 +194,7 @@ class PdfViewer(QWidget):
         self.facet = ""
         self.facet_actions: dict[str, QAction] = {}
         for i, (key, (label, color, _f)) in enumerate(FACETS.items(), 1):
-            a = QAction(f"{i} {label.split(' /')[0]}", self, checkable=True)
+            a = QAction(tr(f"{i} {label.split(' /')[0]}"), self, checkable=True)
             a.setToolTip(f"Highlighter: {label}  (key {i}). Drag over text.")
             a.setShortcut(QKeySequence(str(i)))
             from PySide6.QtGui import QPixmap, QIcon
@@ -246,7 +247,7 @@ class PdfViewer(QWidget):
         tb.addAction(QAction("Next ▶", self, triggered=lambda: self.go_to(self.view.current_page() + 1), shortcut=QKeySequence("PgDown")))
         tb.addSeparator()
         self.zoom = QComboBox()
-        self.zoom.addItems(["Fit width", "75%", "100%", "125%", "150%", "200%"])
+        self.zoom.addItems([tr("Fit width"), "75%", "100%", "125%", "150%", "200%"])
         self.zoom.setEditable(False)
         self.zoom.currentTextChanged.connect(self._zoom)
         tb.addWidget(self.zoom)
@@ -417,7 +418,7 @@ class PdfViewer(QWidget):
         self.page_changed.emit(page)
 
     def _zoom(self, text: str) -> None:
-        self.view.set_zoom(None if text == "Fit width" else int(text.rstrip("%")) / 100)
+        self.view.set_zoom(None if not text.rstrip("%").strip().isdigit() else int(text.rstrip("%")) / 100)
 
     def _on_zoom(self, z: float) -> None:
         if not self.view.fit_width:

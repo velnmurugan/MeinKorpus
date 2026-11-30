@@ -182,8 +182,12 @@ class PaperTable(QTableView):
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setMinimumSectionSize(22)
         hh.setSectionsMovable(True)
-        self._w = {C_DOT: 22, C_AUTHORS: 130, C_YEAR: 48, C_VENUE: 140, C_STATUS: 66, C_DEPTH: 78, C_PRIO: 60,
+        self._w = {C_DOT: 22, C_AUTHORS: 130, C_YEAR: 48, C_VENUE: 140, C_STATUS: 84, C_DEPTH: 78, C_PRIO: 60,
                    C_RATING: 62, C_TAGS: 150, C_CITED: 60, C_PAGES: 48, C_ADDED: 80, C_READ: 80}
+        fm = hh.fontMetrics()
+        for c in list(self._w):                    # a column is at least as wide as its (translated) header
+            if c != C_DOT:
+                self._w[c] = max(self._w[c], fm.horizontalAdvance(str(self.model_.headerData(c, Qt.Horizontal, Qt.DisplayRole) or "")) + 26)
         for c, w in self._w.items():
             self.setColumnWidth(c, w)
         self._user_hidden = set(DEFAULT_HIDDEN)
