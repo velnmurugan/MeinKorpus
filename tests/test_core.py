@@ -325,3 +325,34 @@ def test_no_network_imports():
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_review_flow_and_kappa(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEINKORPUS_HOME", str(tmp_path))
+    from meinkorpus.core import review
+    from meinkorpus.core.library import add_reference
+    db = Database(tmp_path / "t.sqlite3")
+    lid = db.create_list("SR")
+    ids = [add_reference(db, title=f"Paper {i} about tutors", authors=f"Auth{i}, A.", year=2020 + i) for i in range(4)]
+    for i in ids:
+        db.add_to_list(lid, i)
+    proj = review.create_project(db, lid, "q")
+    pid = proj["id"]
+    assert len(review.rows(db, pid)) == 4
+    review.add_search(db, pid, database="Scopus", query="x", date="2026-01-01", hits=50, imported=40, duplicates=4)
+    # paper 0: include three times -> included; paper 1: excluded at title/abstract; paper 2: excluded at full text
+    for _ in range(3):
+        review.decide(db, pid, ids[0], True)
+    review.decide(db, pid, ids[1], False, "Language")
+    review.decide(db, pid, ids[2], True)
+    review.decide(db, pid, ids[2], False, "No empirical data")
+    f = review.flow(db, pid)
+    assert (f.identified_db, f.duplicates, f.screened, f.excluded_ta, f.fulltext, f.included) == (40, 4, 4, 1, 2, 1)
+    assert f.excluded_ft == {"No empirical data": 1}
+    svg = review.prisma_svg(f, "SR")
+    assert "n = 40" in svg and "Studies included in review (n = 1)" in svg
+    # second reviewer agrees on 0 and 1, disagrees on 2
+    csv_text = "paper_id,decision\n%d,include\n%d,exclude\n%d,include\n" % (ids[0], ids[1], ids[2])
+    a = review.import_second_csv(db, pid, csv_text)
+    assert a["n"] == 3 and a["agree"] == 2 and len(a["conflicts"]) == 1
+    assert -1.0 <= a["kappa"] <= 1.0

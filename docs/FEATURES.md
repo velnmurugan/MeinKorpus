@@ -53,6 +53,15 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **Review projects (PRISMA)** — right pane → *Review* tab on any collection → "Make this collection a review
+  project". Screening with stages identified → title/abstract → full text → included, exclusion reasons from your own
+  list (keys I / E / N / P / O), multi-select decisions; *Criteria & fields* (question, inclusion criteria, exclusion
+  reasons, extraction fields, appraisal items); *Search log* (database, query, date, hits, imported, duplicates) for
+  the methods section; *Extraction* matrix for included studies with .xlsx export/import for co-authors; *Appraisal*
+  (0/1/2 per item); *PRISMA* numbers + flow diagram as SVG + methods text in Markdown; *Second reviewer*: export CSV,
+  import a colleague's decisions, Cohen's κ and the conflict list. **AI: suggest** (local model) proposes
+  include / exclude / unsure with a one-line reason from title + abstract against your criteria — marked as a
+  suggestion, never decides.
 - **Library on two PCs** (File → Library location…): move the library (database + PDFs) into a synced folder
   (OneDrive, Nextcloud, Dropbox) or onto a USB drive, or point a second PC at an existing library. Close the app on
   one PC before opening it on the other. A `location.txt` pointer in the default folder remembers the choice.

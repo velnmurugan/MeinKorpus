@@ -170,3 +170,32 @@ def parse_questions(text: str) -> list[tuple[str, str]]:
     for q, a in re.findall(r"Q:\s*(.+?)\s*\nA:\s*(.+?)(?=\n\s*Q:|\Z)", text, re.S):
         out.append((q.strip(), a.strip()))
     return out
+
+
+# ------------------------------------------------------------- review screening
+def screen(db: Database, client: OllamaClient, cfg: AIConfig, paper: Paper, question: str, inclusion: list[str],
+           exclusion: list[str], on_token: Callable[[str], None] | None = None) -> Result:
+    """Suggest include / exclude / unsure for title + abstract against the review's criteria. A suggestion only."""
+    abstract = paper.abstract or ""
+    if not abstract.strip() and db.has_text(paper.id):
+        abstract = " ".join(db.text_of(paper.id)[:1])[:3000]
+    crit = "\n".join(f"- {c}" for c in inclusion) or "- (none given)"
+    excl = "\n".join(f"- {c}" for c in exclusion) or "- (none given)"
+    prompt = (
+        f"Review question: {question or '(not given)'}\n\nInclusion criteria:\n{crit}\n\nExclusion reasons:\n{excl}\n\n"
+        f"Record:\nTitle: {paper.title}\nYear: {paper.year or 'n.d.'}\nAbstract: {abstract or '(no abstract available)'}\n\n"
+        "Decide from title and abstract ONLY whether this record should pass title/abstract screening. "
+        "Answer in exactly this format:\nVERDICT: include | exclude | unsure\nREASON: one sentence; if exclude, name the matching exclusion reason verbatim.\n"
+        "Be conservative: when the abstract does not show that a criterion is violated, answer unsure, not exclude."
+    )
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": "You screen records for a systematic review. Output only the two lines asked for."},
+                                        {"role": "user", "content": prompt}], num_ctx=4096, temperature=0.0, on_token=on_token)
+    return Result(text, [], task="screen", scope=paper.title[:60])
+
+
+def parse_screen(text: str) -> tuple[str, str]:
+    import re as _re
+    t = _re.sub(r"<think>.*?</think>", "", text, flags=_re.S)
+    v = _re.search(r"VERDICT:\s*(include|exclude|unsure)", t, _re.I)
+    r = _re.search(r"REASON:\s*(.+)", t)
+    return (v.group(1).lower() if v else "unsure"), (r.group(1).strip() if r else t.strip()[:300])

@@ -20,6 +20,7 @@ from meinkorpus.ui.paper_table import PaperTable
 from meinkorpus.ui.pdf_viewer import PdfViewer
 from meinkorpus.ui.review_dialog import ReviewDialog
 from meinkorpus.ui.ai_panel import AIPanel, AISettingsDialog
+from meinkorpus.ui.review_pane import ReviewPane
 from meinkorpus.ui.dupes_dialog import DupesDialog
 from meinkorpus.ui.citations_pane import CitationsPane
 from meinkorpus.ui.sidebar import Sidebar
@@ -126,6 +127,10 @@ class MainWindow(QMainWindow):
         self.right.addTab(self.cites, "Citations")
         self.right.addTab(self.collection, "Collection")
         self.right.setTabEnabled(self.right.indexOf(self.collection), False)
+        self.review = ReviewPane(self.db)
+        self.review.open_paper.connect(self._open_paper_id)
+        self.right.addTab(self.review, "Review")
+        self.right.setTabEnabled(self.right.indexOf(self.review), False)
         self.right.currentChanged.connect(self._on_right_tab)
         self.viewer.focus_notes = lambda: self.right.setCurrentWidget(self.viewer.notes_box)
 
@@ -520,12 +525,19 @@ class MainWindow(QMainWindow):
         self._apply_filter()
         if kind == "list":
             self.collection.load(value)
+            self.review.load(value)
             self.right.setTabEnabled(self.right.indexOf(self.collection), True)
-            self.right.setCurrentWidget(self.collection)
+            self.right.setTabEnabled(self.right.indexOf(self.review), True)
+            from meinkorpus.core import review as _rv
+            self.right.setCurrentWidget(self.review if _rv.project_for_list(self.db, value) else self.collection)
             self.ai.set_collection(value, self.db.list_info(value)["name"])
         else:
             self.collection.load(None)
+            self.review.load(None)
             self.right.setTabEnabled(self.right.indexOf(self.collection), False)
+            self.right.setTabEnabled(self.right.indexOf(self.review), False)
+            if self.right.currentWidget() is self.review:
+                self.right.setCurrentWidget(self.details)
             self.ai.set_collection(None)
             if self.right.currentWidget() is self.collection:
                 self.right.setCurrentWidget(self.details)
@@ -666,6 +678,8 @@ class MainWindow(QMainWindow):
             self.graph.rebuild()
         elif w is self.collection and self.collection.list_id is not None:
             self.collection.load(self.collection.list_id)
+        elif w is self.review and self.review.list_id is not None:
+            self.review.load(self.review.list_id)
         elif w is self.details and self.details.paper:
             self.details.reload_links()
 
@@ -818,6 +832,19 @@ class MainWindow(QMainWindow):
     def _bibliography(self):
         from meinkorpus.ui.bibliography_dialog import BibliographyDialog
         BibliographyDialog(self.db, self).exec()
+
+    def _open_paper_id(self, pid: int):
+        """From the Review tab: open the PDF in the reader but stay on the Review tab."""
+        p = self.db.get_paper(pid)
+        if not p:
+            return
+        self.details.load(p)
+        self.ai.set_paper(p)
+        if p.has_pdf:
+            self.viewer.load(p)
+            cur = self.right.currentWidget()
+            self._show_reader()
+            self.right.setCurrentWidget(cur)
 
     def _batch_edit(self):
         sel = self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])
