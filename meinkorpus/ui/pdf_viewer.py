@@ -195,7 +195,7 @@ class PdfViewer(QWidget):
         self.facet_actions: dict[str, QAction] = {}
         for i, (key, (label, color, _f)) in enumerate(FACETS.items(), 1):
             a = QAction(tr(f"{i} {label.split(' /')[0]}"), self, checkable=True)
-            a.setToolTip(f"Highlighter: {label}  (key {i}). Drag over text.")
+            a.setToolTip(tr("Highlighter: {}  (key {}). Drag over text.").format(tr(label), i))
             a.setShortcut(QKeySequence(str(i)))
             from PySide6.QtGui import QPixmap, QIcon
             pm = QPixmap(14, 14)
@@ -515,7 +515,7 @@ class PdfViewer(QWidget):
         for h in rows:
             icon = "✎ " if h["kind"] == "note" else ("🅣 " if h["kind"] == "text" else "")
             if h.get("facet") in FACETS:
-                icon += f"[{FACETS[h['facet']][0].split(' /')[0]}] "
+                icon += f"[{tr(FACETS[h['facet']][0].split(' /')[0])}] "
             body = h["text"][:160] + ("…" if len(h["text"]) > 160 else "")
             if h["comment"]:
                 body += f"\n— {h['comment'][:120]}"
@@ -534,12 +534,12 @@ class PdfViewer(QWidget):
         hl = [h for h in rows if h["kind"] == "highlight"]
         no_comment = sum(1 for h in hl if not h["comment"])
         facets = {h["facet"] for h in hl if h.get("facet")}
-        missing = [FACETS[k][0].split(" /")[0].lower() for k in FACETS if k not in facets]
-        parts = [f"{len(hl)} highlights"]
+        missing = [tr(FACETS[k][0].split(" /")[0]) for k in FACETS if k not in facets]
+        parts = [tr("{} highlights").format(len(hl))]
         if no_comment >= 3:
-            parts.append(f"{no_comment} without a comment — highlights are raw material; add why it matters (double-click)")
+            parts.append(tr("{} without a comment — highlights are raw material; add why it matters (double-click)").format(no_comment))
         if missing and len(hl) >= 3:
-            parts.append("no " + ", ".join(missing[:3]) + " highlight yet")
+            parts.append(tr("no highlight yet for: {}").format(", ".join(missing[:3])))
         return " · ".join(parts)
 
     def _jump_hl(self, it: QListWidgetItem) -> None:
@@ -566,7 +566,7 @@ class PdfViewer(QWidget):
         m.addAction(QAction("Edit / comment…", self, triggered=lambda: self._edit_annot(h)))
         fm = m.addMenu("Facet")
         for k, (label, color, _f) in FACETS.items():
-            fm.addAction(QAction(("✓ " if h.get("facet") == k else "") + label, self,
+            fm.addAction(QAction(("✓ " if h.get("facet") == k else "") + tr(label), self,
                                  triggered=lambda _, kk=k, c=color: (self.db.update_highlight(h["id"], facet=kk, color=c), self.reload_highlights())))
         fm.addAction(QAction("(none)", self, triggered=lambda: (self.db.update_highlight(h["id"], facet=""), self.reload_highlights())))
         cm = m.addMenu("Color")

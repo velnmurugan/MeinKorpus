@@ -112,7 +112,7 @@ class PaperModel(QAbstractTableModel):
         if role == Qt.ToolTipRole and c == C_DEPTH:
             fc = self.facets.get(p.id, {})
             return "Reading depth — facets with at least one highlight:\n" + "\n".join(
-                f"{'●' if fc.get(k) else '○'} {FACETS[k][0]} ({fc.get(k, 0)})" for k in FACETS)
+                f"{'●' if fc.get(k) else '○'} {tr(FACETS[k][0])} ({fc.get(k, 0)})" for k in FACETS)
         if role == Qt.ForegroundRole and c == C_DEPTH:
             return QColor("#2f6fdb")
         if role == Qt.ToolTipRole and c in (C_TITLE, C_AUTHORS, C_DOT):

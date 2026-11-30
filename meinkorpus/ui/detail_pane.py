@@ -449,7 +449,7 @@ class DetailPane(QWidget):
                 bl.addWidget(e)
                 btn = QToolButton()
                 btn.setText("↓ from highlights")
-                btn.setToolTip(f"Insert your '{FACETS[feeds[name]][0]}' highlights as a draft")
+                btn.setToolTip(tr("Insert your '{}' highlights as a draft").format(tr(FACETS[feeds[name]][0])))
                 btn.clicked.connect(lambda _=False, n=name, k=feeds[name]: self._fill_from_facet(n, k))
                 bl.addWidget(btn, alignment=Qt.AlignRight)
                 self._field_facet_btns[name] = btn

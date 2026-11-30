@@ -65,7 +65,8 @@ def summary_draft(db: Database, paper_id: int) -> str:
     for k, (label, _c, _f) in FACETS.items():
         d = facet_draft(db, paper_id, k)
         if d:
-            parts.append(f"## {label}\n{d}")
+            from meinkorpus.core.i18n import tr
+            parts.append(f"## {tr(label)}\n{d}")
     if not parts:
         return ""
     return "_Draft from highlights — rewrite in your own words._\n\n" + "\n".join(parts)

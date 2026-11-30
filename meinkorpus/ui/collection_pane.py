@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core import notes
 from meinkorpus.core.db import FACETS, Database, Paper
 from meinkorpus.ui.cite_editor import MarkdownNotes
@@ -321,14 +322,14 @@ class CollectionPane(QWidget):
             key = (h.get("facet") or "other") if by_facet else h["paper_id"]
             g = groups.get(key)
             if g is None:
-                title = (FACETS[key][0] if key in FACETS else "Other / unfaceted") if by_facet else f"{h['title'][:90]}  [@{h['bibkey']}]"
+                title = tr(FACETS[key][0] if key in FACETS else "Other / unfaceted") if by_facet else f"{h['title'][:90]}  [@{h['bibkey']}]"
                 g = QTreeWidgetItem(self.evidence, [title, ""])
                 g.setFlags(Qt.ItemIsEnabled)
                 f = g.font(0)
                 f.setBold(True)
                 g.setFont(0, f)
                 groups[key] = g
-            facet_tag = f"[{FACETS[h['facet']][0].split(' /')[0]}] " if h.get("facet") in FACETS and not by_facet else ""
+            facet_tag = f"[{tr(FACETS[h['facet']][0].split(' /')[0])}] " if h.get("facet") in FACETS and not by_facet else ""
             src = f"  — {h['title'][:50]} [@{h['bibkey']}]" if by_facet else ""
             it = QTreeWidgetItem(g, [("✎ " if h["kind"] == "note" else "") + facet_tag + h["text"][:300] + src + (f"\n— {h['comment']}" if h["comment"] else ""), str(h["page"] + 1)])
             it.setData(0, Qt.UserRole, h)
