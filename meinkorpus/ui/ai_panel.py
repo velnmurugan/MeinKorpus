@@ -565,6 +565,11 @@ class AIPanel(QWidget):
         short = f"{ok}/{total} sentences supported" + (f", {bad} to verify (red/yellow)" if bad else "") + f" · {el}s"
         if res.rewritten:
             html = f"<p style='color:#607d8b;font-size:10px;margin:0'>understood as: {html_escape(res.rewritten)}</p>" + html
+        if res.evidence:
+            pages = sorted({(c.paper_id, c.page + 1) for c in res.evidence})
+            multi = len({p for p, _ in pages}) > 1
+            lab = ", ".join((f"{self.db.get_paper(p).bibkey} p.{pg}" if multi else f"p.{pg}") for p, pg in pages)
+            html += f"<p style='color:#90a4ae;font-size:10px;margin:4px 0 0 0'>retrieved {len(res.evidence)} passages: {html_escape(lab)}</p>"
         if self.chat_id is not None:
             chatmod.add_message(self.db, self.chat_id, "assistant", res.text, task=res.task, html=html, evidence=res.evidence, verdict=short)
         self._render()

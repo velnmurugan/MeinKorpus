@@ -20,7 +20,8 @@ from meinkorpus.core.db import FACETS, Database, Paper
 
 SYSTEM = (
     "You are a careful research assistant for a doctoral researcher. You only use the provided passages. "
-    "Never invent facts, numbers, authors or citations. If the passages do not answer the question, say so plainly. "
+    "Never invent facts, numbers, authors or citations. Answer from the passages whenever they contain anything relevant, "
+    "including names, tables and lists; say that the passages do not answer the question only when none of them touches it. "
     "Write concise academic English. Every sentence that states something from a paper MUST end with a page "
     "citation in the exact form given in the instructions, and the page must be the one in the header of the passage "
     "the sentence comes from. Report every statistic in the cited sentence with its exact value (e.g. percentages, "
@@ -111,14 +112,18 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
     cite = "[@bibkey, p. N] exactly as given in the passage header" if multi else "[p. N]"
     none = "The selected papers do not address this." if multi else "The paper does not address this."
     prompt = (
-        chatmod.history_block(history)
-        + f"Question: {question}" + (f" (i.e. {rewritten})" if rewritten else "")
-        + f"\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
+        "PASSAGES (the only material you may use):\n\n" + _passages(chunks, db, multi) + "\n\n"
+        + chatmod.history_block(history)
+        + "INSTRUCTIONS\n"
+        + "1. Read every passage. Find the ones that mention the question's key terms, even in passing (a table row, a dataset name, a footnote counts).\n"
+        + f"2. Answer from those passages. End every sentence with its citation {cite}; the page is the one in the header of the passage the sentence comes from.\n"
+        + "3. Start with a one-sentence direct answer (the verdict), then the details. "
         + ("If different papers disagree, say so explicitly. " if multi else "")
-        + f"FIRST sentence: a direct verdict — the answer, or exactly '{none}' when the passages do not contain it; only afterwards add what the paper does report instead. "
-        "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain). "
-        "When a cited sentence contains several statistics (percentages, kappa, chi-square, effect sizes, n), report all of them.\n\n"
-        + _passages(chunks, db, multi)
+        + "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain). "
+        + "When a cited sentence contains several statistics (percentages, kappa, chi-square, effect sizes, n), report all of them.\n"
+        + f"4. Only if NO passage contains anything about the question, answer exactly '{none}' and then say in one sentence what the passages cover instead. "
+        + "A partial answer with citations is always better than this escape sentence.\n\n"
+        + f"QUESTION: {question}" + (f"\n(standalone form: {rewritten})" if rewritten else "")
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)
