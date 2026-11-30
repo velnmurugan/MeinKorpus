@@ -432,7 +432,7 @@ class PdfView(QAbstractScrollArea):
                 t += 1
             word = self.doc.getSelectionAtIndex(page, s, max(1, t - s))
             if word.isValid():
-                self._sel_page, self._sel_polys, self._sel_text = page, word.bounds(), word.text()
+                self._sel_page, self._sel_polys, self._sel_text = page, word.bounds(), fix_pdf_text(word.text())
                 self.selection_changed.emit(self._sel_text)
                 self.viewport().update()
 
