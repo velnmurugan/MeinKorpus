@@ -13,6 +13,7 @@ from typing import Callable
 from meinkorpus.ai import index
 from meinkorpus.ai.config import AIConfig
 from meinkorpus.core import library
+from meinkorpus.ai import chat as chatmod
 from meinkorpus.ai.index import Chunk
 from meinkorpus.ai.ollama import OllamaClient
 from meinkorpus.core.db import FACETS, Database, Paper
@@ -36,6 +37,7 @@ class Result:
     evidence: list[Chunk] = field(default_factory=list)
     task: str = ""
     scope: str = ""
+    rewritten: str = ""        # standalone form of a follow-up question (empty if unchanged)
 
 
 def _passages(chunks: list[Chunk], db: Database, with_key: bool) -> str:
@@ -87,19 +89,31 @@ def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper:
 
 # -------------------------------------------------------------------- Q&A
 def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_ids: list[int],
-        on_token: Callable[[str], None] | None = None, progress=None) -> Result:
+        on_token: Callable[[str], None] | None = None, progress=None,
+        history: list[tuple[str, str]] | None = None) -> Result:
     for pid in paper_ids:
         library.ensure_text(db, pid)
     index.ensure_indexed(db, client, paper_ids, cfg.embed_model, cfg.chunk_tokens, progress)
+    history = history or []
+    rewritten = ""
+    retrieval_q = question
+    if chatmod.looks_like_followup(question, history):
+        if progress:
+            progress(-1, 0, "rewriting follow-up")
+        rq = chatmod.rewrite_question(client, cfg.gen_model, question, history)
+        if rq.strip().lower() != question.strip().lower():
+            rewritten, retrieval_q = rq, rq
     multi = len(paper_ids) > 1
-    chunks = index.search(db, client, question, cfg.embed_model, paper_ids, top_k=cfg.top_k * (2 if multi else 1),
+    chunks = index.search(db, client, retrieval_q, cfg.embed_model, paper_ids, top_k=cfg.top_k * (2 if multi else 1),
                           per_paper_cap=3 if multi else None)
     if not chunks:
         return Result("No text could be indexed for the selected paper(s) — reference-only records or scanned PDFs without a text layer.", task="ask")
     cite = "[@bibkey, p. N] exactly as given in the passage header" if multi else "[p. N]"
     none = "The selected papers do not address this." if multi else "The paper does not address this."
     prompt = (
-        f"Question: {question}\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
+        chatmod.history_block(history)
+        + f"Question: {question}" + (f" (i.e. {rewritten})" if rewritten else "")
+        + f"\n\nAnswer using ONLY the passages below. End every sentence with its citation {cite}. "
         + ("If different papers disagree, say so explicitly. " if multi else "")
         + f"FIRST sentence: a direct verdict — the answer, or exactly '{none}' when the passages do not contain it; only afterwards add what the paper does report instead. "
         "Do not reinterpret a measured outcome as a different construct (e.g. engagement is not learning gain). "
@@ -108,7 +122,7 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)
-    return Result(text, chunks, task="ask", scope=question)
+    return Result(text, chunks, task="ask", scope=question, rewritten=rewritten)
 
 
 # ------------------------------------------------------------- claim check

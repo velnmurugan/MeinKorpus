@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
-from meinkorpus.ai import index, setup, tasks, verify
+from meinkorpus.ai import chat as chatmod, index, setup, tasks, verify
 from meinkorpus.ai.config import EMBED_PRESETS, GEN_PRESETS, AIConfig
 from meinkorpus.ai.ollama import AIError, OllamaClient
 from meinkorpus.core.db import Database, Paper
@@ -25,6 +25,10 @@ def make_client(cfg: AIConfig):
 
 
 # ------------------------------------------------------------------ worker
+def html_escape(t: str) -> str:
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 class _Worker(QObject):
     token = Signal(str)
     progress = Signal(int, int, str)
@@ -247,11 +251,25 @@ class AIPanel(QWidget):
         qrow.addWidget(self.question, 1)
         qrow.addWidget(self.b_ask)
         qrow.addWidget(self.b_claim)
+        self.b_new = QToolButton()
+        self.b_new.setText("New chat")
+        self.b_new.setToolTip("Start a fresh conversation for this scope (the old one stays in History)")
+        self.b_new.clicked.connect(self._new_chat)
+        self.b_hist = QToolButton()
+        self.b_hist.setText("History ▾")
+        self.b_hist.setPopupMode(QToolButton.InstantPopup)
+        self.b_hist.setMenu(QMenu(self))
+        self.b_hist.menu().aboutToShow.connect(self._fill_history)
+        qrow.addWidget(self.b_new)
+        qrow.addWidget(self.b_hist)
         lay.addLayout(qrow)
+        self.chat_id: int | None = None
+        self._pending_html = ""      # transcript html while a task runs
         self.out = QTextBrowser()
         self.out.setOpenLinks(False)
         self.out.anchorClicked.connect(self._anchor)
-        self.out.setPlaceholderText("Output appears here. Blue = citation. Red = cited passage does not clearly support the sentence. "
+        self.out.setPlaceholderText("Ask a question; follow-ups ('and the effect size?', 'why?') use the last 3 turns as context. "
+                                    "Blue = citation (click opens the page). Red = cited passage does not clearly support the sentence. "
                                     "Yellow = no source cited. Verify before use.")
         lay.addWidget(self.out, 1)
         self.verdict = QLabel("")
@@ -274,11 +292,15 @@ class AIPanel(QWidget):
         brow.addWidget(self.b_index)
         lay.addLayout(brow)
         self.refresh_header()
+        self._load_chat()
 
     # ------------------------------------------------------------ context
     def set_paper(self, paper: Paper | None):
+        changed = (paper.id if paper else None) != (self.paper.id if self.paper else None)
         self.paper = paper
         self.refresh_header()
+        if changed and self.scope.currentData() == "paper":
+            self._load_chat()
 
     def set_collection(self, list_id: int | None, name: str = ""):
         self.collection_id, self.collection_name = list_id, name
@@ -287,6 +309,8 @@ class AIPanel(QWidget):
         elif self.scope.currentData() == "collection":
             self.scope.setCurrentIndex(0)
         self.refresh_header()
+        if self.scope.currentData() == "collection":
+            self._load_chat()
 
     def set_selection(self, ids: list[int]):
         self._selected_ids = ids
@@ -298,6 +322,95 @@ class AIPanel(QWidget):
     def _scope_changed(self, *_):
         self.tag_btn.setVisible(self.scope.currentData() == "tags")
         self.refresh_header()
+        self._load_chat()
+
+    # ---------------------------------------------------------------- chats
+    def _scope_key(self) -> str:
+        kind = self.scope.currentData()
+        if kind == "paper":
+            return f"paper:{self.paper.id}" if self.paper else "paper:none"
+        if kind == "collection":
+            return f"collection:{self.collection_id}"
+        if kind == "tags":
+            return "tags:" + ",".join(sorted(self._tags))
+        if kind == "selected":
+            return "sel:" + ",".join(str(i) for i in sorted(self._scope_ids()))
+        return "library"
+
+    def _scope_label(self) -> str:
+        kind = self.scope.currentData()
+        if kind == "paper" and self.paper:
+            return self.paper.title[:80]
+        if kind == "collection":
+            return f"collection {self.collection_name}"
+        if kind == "tags":
+            return "tags " + ", ".join(sorted(self._tags))
+        if kind == "selected":
+            return f"{len(self._scope_ids())} selected papers"
+        return "whole library"
+
+    def _load_chat(self, chat_id: int | None = None):
+        if self._thread and self._thread.isRunning():
+            return
+        self.chat_id = chat_id if chat_id is not None else chatmod.latest_chat(self.db, self._scope_key())
+        self.result = None
+        self.b_insert.setEnabled(False)
+        self._render()
+
+    def _new_chat(self):
+        self.chat_id = None
+        self.result = None
+        self._render()
+        self.question.setFocus()
+
+    def _fill_history(self):
+        m = self.b_hist.menu()
+        m.clear()
+        rows = chatmod.chats_for_scope(self.db, self._scope_key())
+        others = [c for c in chatmod.all_chats(self.db) if c["scope_key"] != self._scope_key()][:15]
+        if not rows and not others:
+            a = m.addAction("(no conversations yet)")
+            a.setEnabled(False)
+            return
+        for c in rows:
+            a = m.addAction(f"{c['updated_at'][:16].replace('T', ' ')} · {c['title'][:60] or '(empty)'} · {c['n'] // 2} turns")
+            a.triggered.connect(lambda _, cid=c["id"]: self._load_chat(cid))
+        if others:
+            sub = m.addMenu("Other scopes")
+            for c in others:
+                a = sub.addAction(f"{c['updated_at'][:10]} · {c['scope_label'][:30]} · {c['title'][:50]}")
+                a.triggered.connect(lambda _, cid=c["id"]: self._load_chat(cid))
+        if self.chat_id:
+            m.addSeparator()
+            m.addAction(QAction("Delete this conversation", m, triggered=self._delete_chat))
+
+    def _delete_chat(self):
+        if self.chat_id:
+            chatmod.delete_chat(self.db, self.chat_id)
+            self._new_chat()
+
+    def _bubble(self, m: dict) -> str:
+        t = m["created_at"][11:16]
+        if m["role"] == "user":
+            lab = {"claim_check": "Claim", "structured_summary": "Summary", "questions": "Questions"}.get(m["task"], "Q")
+            return (f"<table width='100%' cellspacing='0' cellpadding='6' style='margin-top:8px'><tr><td style='background:#e8f0fe;border-radius:6px'>"
+                    f"<b>{lab}</b> <span style='color:#90a4ae;font-size:10px'>{t}</span><br>{html_escape(m['content'])}</td></tr></table>")
+        body = m["html"] or html_escape(m["content"]).replace("\n", "<br>")
+        v = f"<div style='color:#607d8b;font-size:10px;margin-top:2px'>{html_escape(m['verdict'])}</div>" if m.get("verdict") else ""
+        return (f"<table width='100%' cellspacing='0' cellpadding='6'><tr><td style='background:#fafafa;border:1px solid #eceff1;border-radius:6px'>"
+                f"<span style='color:#90a4ae;font-size:10px'>answer {t}</span><br>{body}{v}</td></tr></table>")
+
+    def _transcript_html(self) -> str:
+        if not self.chat_id:
+            return ""
+        return "".join(self._bubble(m) for m in chatmod.messages(self.db, self.chat_id))
+
+    def _render(self, extra: str = ""):
+        html = self._transcript_html() + extra
+        self.out.setHtml(html)
+        self.out.moveCursor(QTextCursor.End)
+        if not html:
+            self.out.clear()
 
     def _fill_tag_menu(self):
         m = self.tag_btn.menu()
@@ -380,7 +493,11 @@ class AIPanel(QWidget):
         if cfg is None:
             return
         client = make_client(cfg)
-        self.out.clear()
+        if self.chat_id is None:
+            self.chat_id = chatmod.new_chat(self.db, self._scope_key(), self._scope_label())
+        if self._user_text:
+            chatmod.add_message(self.db, self.chat_id, "user", self._user_text, task=self._task_name)
+        self._pending_html = self._transcript_html()
         self._stage = "preparing"
         self._t0 = __import__("time").time()
         self._label = label
@@ -396,11 +513,12 @@ class AIPanel(QWidget):
         self._tick.start()
         self._show_progress()
         self._thread = QThread(self)
-        self._worker = _Worker(fn, self.db.path, client, cfg, *args)
+        self._worker = _Worker(fn, self.db.path, client, cfg, *args, **self._kw)
+        self._kw = {}
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.token.connect(self._on_token)
-        self._worker.progress.connect(lambda i, n, pid: setattr(self, "_stage", f"indexing paper {i + 1}/{n} (embedding text, first time only)"))
+        self._worker.progress.connect(lambda i, n, pid: setattr(self, "_stage", pid if i < 0 else f"indexing paper {i + 1}/{n} (embedding text, first time only)"))
         self._worker.done.connect(self._on_done)
         self._worker.failed.connect(self._on_failed)
         self._worker.done.connect(self._thread.quit)
@@ -413,16 +531,17 @@ class AIPanel(QWidget):
         dots = "." * (el % 4)
         if not self._buf:
             stage = self._stage if self._stage != "preparing" else ("retrieving passages" if el > 1 else "preparing")
-            self.out.setHtml(f"<p style='color:#607d8b'>⏳ {self._label}: {stage}{dots}<br>"
-                             f"<span style='font-size:11px'>{el}s elapsed · local model, first call loads it into the GPU (10–30 s)</span></p>")
+            self._render(f"<p style='color:#607d8b'>⏳ {self._label}: {stage}{dots}<br>"
+                         f"<span style='font-size:11px'>{el}s elapsed · local model, first call loads it into the GPU (10–30 s)</span></p>")
         self.verdict.setText(f"{self._label} … {self._stage if self._buf == [] else 'generating'} · {el}s")
 
     def _on_token(self, tok: str):
         if not self._buf:
             self._stage = "generating"
         self._buf.append(tok)
-        self.out.setPlainText("".join(self._buf))
-        self.out.moveCursor(QTextCursor.End)
+        txt = html_escape("".join(self._buf)).replace("\n", "<br>")
+        self._render(f"<table width='100%' cellspacing='0' cellpadding='6'><tr><td style='background:#fafafa;border:1px solid #eceff1;border-radius:6px'>"
+                     f"<span style='color:#90a4ae;font-size:10px'>answer · generating…</span><br>{txt}</td></tr></table>")
 
     def _finish_ui(self):
         if getattr(self, "_tick", None):
@@ -442,15 +561,22 @@ class AIPanel(QWidget):
         html = verify.to_html(sents)
         # make citations clickable
         html = verify.CITE.sub(lambda m: f'<a href="cite:{m.group(1) or ""}:{m.group(2)}" style="color:#2f6fdb;text-decoration:none">{m.group(0)}</a>', html)
-        self.out.setHtml(html)
         bad = total - ok
+        short = f"{ok}/{total} sentences supported" + (f", {bad} to verify (red/yellow)" if bad else "") + f" · {el}s"
+        if res.rewritten:
+            html = f"<p style='color:#607d8b;font-size:10px;margin:0'>understood as: {html_escape(res.rewritten)}</p>" + html
+        if self.chat_id is not None:
+            chatmod.add_message(self.db, self.chat_id, "assistant", res.text, task=res.task, html=html, evidence=res.evidence, verdict=short)
+        self._render()
         self.verdict.setText(f"Done in {el}s. {ok}/{total} sentences supported by their cited passage" + (f" — {bad} to verify (red/yellow)." if bad else ".")
                              + " Click a citation to open the page. This is a draft, not a summary.")
         self.b_insert.setEnabled(True)
+        self.question.clear()
+        self.question.setFocus()
 
     def _on_failed(self, msg: str):
         self._finish_ui()
-        self.out.setHtml(f"<p style='color:#c0392b'>Failed: {msg}</p>")
+        self._render(f"<p style='color:#c0392b'>Failed: {msg}</p>")
         self.verdict.setText(f"Failed: {msg}")
 
     def _stop(self):
@@ -460,26 +586,35 @@ class AIPanel(QWidget):
             self.verdict.setText("Stopped (the model may finish its current step in the background).")
             self._finish_ui()
 
+    _user_text = ""
+    _task_name = ""
+    _kw: dict = {}
+
     def _do_summary(self):
         if not self.paper:
             return
+        self._user_text, self._task_name, self._kw = "Structured summary of this paper", "structured_summary", {}
         self._run(tasks.structured_summary, self.paper, label="Structured summary")
 
     def _do_questions(self):
         if not self.paper:
             return
+        self._user_text, self._task_name, self._kw = "Self-test questions for this paper", "questions", {}
         self._run(tasks.suggest_questions, self.paper, label="Self-test questions")
 
     def _do_ask(self):
         q = self.question.text().strip()
         ids = self._scope_ids()
         if q and ids:
+            hist = chatmod.history_pairs(self.db, self.chat_id) if self.chat_id else []
+            self._user_text, self._task_name, self._kw = q, "ask", {"history": hist}
             self._run(tasks.ask, q, ids, label="Answering")
 
     def _do_claim(self):
         q = self.question.text().strip()
         ids = self._scope_ids()
         if q and ids:
+            self._user_text, self._task_name, self._kw = q, "claim_check", {}
             self._run(tasks.claim_check, q, ids, label="Checking claim")
 
     def _do_index(self):
@@ -529,7 +664,16 @@ class AIPanel(QWidget):
         if self.collection_id is not None:
             m.addAction(QAction(f"Into synthesis of '{self.collection_name}'", self, triggered=lambda: self.insert_synthesis.emit(self._draft(text))))
         m.addAction(QAction("Copy", self, triggered=lambda: QApplication.clipboard().setText(text)))
+        if self.chat_id and self.paper:
+            m.addSeparator()
+            m.addAction(QAction("Whole conversation into Notes (dated)", self,
+                                triggered=lambda: self.insert_notes.emit(self._draft_chat())))
         m.exec(self.b_insert.mapToGlobal(self.b_insert.rect().bottomLeft()))
+
+    def _draft_chat(self) -> str:
+        cfg = AIConfig.load(self.db)
+        return (f"### AI conversation ({cfg.gen_model}, {self._scope_label()[:50]}) — verify every citation before use\n\n"
+                + chatmod.chat_markdown(self.db, self.chat_id) + "\n")
 
     def _draft(self, text: str) -> str:
         cfg = AIConfig.load(self.db)

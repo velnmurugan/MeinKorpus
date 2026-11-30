@@ -53,6 +53,10 @@ you own. The optional AI features run a local model on your own GPU through Olla
 - **Read mode** (F11, toolbar button, Esc leaves): library and table collapse; PDF left, notes right, half/half.
   Layout shortcuts: Ctrl+1 browse, Ctrl+2 reading, Ctrl+3 writing; Ctrl+Shift+←/→ moves the split.
   Dragging the splitter shows a guide line and resizes on release (no lag from re-rendering the PDF).
+- **AI chat** — the AI tab is a conversation per scope (paper / selection / collection / tags / library): follow-up
+  questions carry the last 3 turns as context, and short or pronoun-style follow-ups ("and the effect size?") are first
+  rewritten into a standalone question for retrieval (shown as "understood as: …"). Conversations are saved; "History ▾"
+  reopens them, "New chat" starts over, "Insert as draft → Whole conversation into Notes" keeps it with the paper.
 - **AI panel feedback** — stage indicator (preparing → indexing → retrieving → generating) with elapsed time;
   buttons disabled while a task runs; "Selected in table" scope reads the selection at the moment you ask.
 - **Graph readability** — labels of small nodes appear only when zoomed in (or hovered: hovering a node shows its full
