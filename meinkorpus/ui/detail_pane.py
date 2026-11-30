@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from meinkorpus.core.i18n import tr, tr_markdown
 from meinkorpus.core.db import FACETS, PRIORITY_LABELS, RELATIONS, STATUS_LABELS, Database, Paper
 from meinkorpus.core import cite, notes as notes_core
 from meinkorpus.ui.cite_editor import CiteTextEdit
@@ -184,13 +185,18 @@ class DetailPane(QWidget):
             tpl = QToolButton()
             tpl.setText("Insert template")
             tpl.setToolTip("Structured summary template: contribution, RQ, method, findings, critique, relevance")
-            tpl.clicked.connect(lambda: edit.insert_at_cursor(notes_core.SUMMARY_TEMPLATE))
+            tpl.clicked.connect(lambda: edit.insert_at_cursor(tr_markdown(notes_core.SUMMARY_TEMPLATE)))
             head.addWidget(tpl)
             self.btn_draft = QToolButton()
             self.btn_draft.setText("Draft from highlights")
             self.btn_draft.setToolTip("Insert your facet highlights grouped as a draft (finding / method / concept / critique / relevant)")
             self.btn_draft.clicked.connect(lambda: edit.insert_at_cursor(notes_core.summary_draft(self.db, self.paper.id)) if self.paper else None)
             head.addWidget(self.btn_draft)
+            self.b_ai_sum = QToolButton()
+            self.b_ai_sum.setText("✨ Summarise with AI")
+            self.b_ai_sum.setToolTip("The local model reads the paper and writes a structured summary with page citations at the cursor. It is a draft: check it against the paper.")
+            self.b_ai_sum.clicked.connect(self._ai_summary)
+            head.addWidget(self.b_ai_sum)
             self.nudge = QLabel("")
             self.nudge.setObjectName("muted")
             self.nudge.setWordWrap(True)
@@ -317,6 +323,46 @@ class DetailPane(QWidget):
         self._ai_old = None
         self.b_ai_undo.setEnabled(False)
 
+    def _ai_summary(self):
+        if not self.paper or not self.paper.file_path:
+            QMessageBox.information(self, "✨ Summary", "Select a paper that has a PDF.")
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        self.flush()
+        pid = self.paper.id
+
+        def work(db, report, _cancelled):
+            from meinkorpus.ai import tasks
+            report("reading")
+            res = tasks.structured_summary(db, client, cfg, db.get_paper(pid))
+            return pid, tasks._strip_think(res.text), cfg.gen_model
+        if self._runner().start(work, self._ai_sum_done, None, self._ai_sum_failed):
+            self.b_ai_sum.setEnabled(False)
+            self.b_ai_sum.setText("✨ summarising…")
+
+    def _ai_sum_failed(self, msg: str):
+        self.b_ai_sum.setEnabled(True)
+        self.b_ai_sum.setText("✨ Summarise with AI")
+        QMessageBox.warning(self, "✨ Summary", f"The model could not write the summary: {msg}")
+
+    def _ai_sum_done(self, res):
+        import datetime as _dt
+        self.b_ai_sum.setEnabled(True)
+        self.b_ai_sum.setText("✨ Summarise with AI")
+        pid, text, model = res
+        block = tr(f"_✨ AI draft ({model}, {_dt.date.today().isoformat()}) — verify every page citation before use._") + "\n\n" + text.strip() + "\n"
+        if self.paper and self.paper.id == pid:
+            cur = self.summary.toPlainText().rstrip()
+            self.summary.setPlainText((cur + "\n\n" if cur else "") + block)
+            self.tabs.setCurrentIndex(1)
+            self._dirty()
+        else:                                   # the user moved on: store it with the paper it belongs to
+            p = self.db.get_paper(pid)
+            self.db.update_paper(pid, summary=((p.summary.rstrip() + "\n\n") if p.summary.strip() else "") + block)
+
     def _ai_key_points(self):
         if not self.paper:
             return
@@ -407,9 +453,9 @@ class DetailPane(QWidget):
                 btn.clicked.connect(lambda _=False, n=name, k=feeds[name]: self._fill_from_facet(n, k))
                 bl.addWidget(btn, alignment=Qt.AlignRight)
                 self._field_facet_btns[name] = btn
-                self.review_form.addRow(name.replace('&', '&&'), box)
+                self.review_form.addRow(tr(name).replace('&', '&&'), box)
             else:
-                self.review_form.addRow(name.replace('&', '&&'), e)
+                self.review_form.addRow(tr(name).replace('&', '&&'), e)
 
     def _fill_from_facet(self, field: str, facet: str) -> None:
         if not self.paper:
@@ -709,9 +755,9 @@ class DetailPane(QWidget):
             return
         for l in self.db.links_of(self.paper.id):
             arrow = "→" if l["direction"] == "out" else "←"
-            label = RELATIONS.get(l["relation"], l["relation"])
+            label = tr(RELATIONS.get(l["relation"], l["relation"]))
             if l["direction"] == "in" and l["relation"] == "cites":
-                label = "cited by"
+                label = tr("cited by")
             ctx = l.get("context") or ""
             it = QListWidgetItem(f"{arrow} {label}: {l['other_title'][:90]}" + ("  (auto)" if l["auto"] else "")
                                  + (f"\n   {l['note']}" if l["note"] else "") + (f"\n   “…{ctx}…”" if ctx else ""))

@@ -37,8 +37,16 @@ def ai_instruction(lang: str | None = None) -> str:
     return (" LANGUAGE: Write your entire answer in German (Deutsch), in clear academic German, even when the passages "
             "or the question are in another language. Keep page citations exactly in the required form ([p. N] or "
             "[@key, p. N]). Keep verbatim quotations, proper names, numbers and established technical terms "
-            "(e.g. Retrieval-Augmented Generation, Scaffolding) in the original language. Fixed labels, JSON keys and "
-            "headings that the instructions prescribe literally (e.g. VERDICT:, REASON:) stay exactly as prescribed.")
+            "(e.g. Retrieval-Augmented Generation, Scaffolding) in the original language. JSON keys and single upper-case "
+            "labels that an instruction prescribes literally stay exactly as prescribed; do not add any such labels yourself.")
+
+
+def ai_reminder(lang: str | None = None) -> str:
+    """Last line of a user prompt: models follow the most recent instruction best."""
+    if (lang or _lang) != "de":
+        return ""
+    return ("\n\nWICHTIG: Schreibe deine Antwort auf Deutsch, auch wenn der Text oben englisch ist. Wörtliche Zitate, Eigennamen, Zahlen "
+            "und Fachbegriffe bleiben im Original; Seitenangaben, JSON-Schlüssel und wörtlich vorgegebene Kennwörter bleiben unverändert.")
 
 
 DE = {
@@ -391,3 +399,20 @@ def _patch() -> None:
         wrap_static(W.QInputDialog, name, (1, 2))
     for name in ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory"):
         wrap_static(W.QFileDialog, name, (1,))
+
+
+def tr_markdown(md: str) -> str:
+    """Translate a note template: headings, plain lines and table cells are looked up one by one."""
+    if _lang != "de" or not md:
+        return md
+    out = []
+    for line in md.split("\n"):
+        st = line.strip()
+        if st.startswith("|") and not set(st) <= set("|-: "):
+            cells = line.split("|")
+            out.append("|".join((" " + tr(c.strip()) + " ") if c.strip() else c for c in cells))
+            continue
+        import re
+        m = re.match(r"^(\s*(?:#{1,6}\s+|[-*]\s+(?:\[[ x]\]\s+)?)?)(.*)$", line)
+        out.append(m.group(1) + tr(m.group(2)) if m and m.group(2) else line)
+    return "\n".join(out)

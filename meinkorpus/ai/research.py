@@ -119,7 +119,7 @@ def find_sources(db: Database, client, cfg: AIConfig, text: str, paper_ids: list
                       "N | SUPPORTS or PARTLY or NO | why, at most 20 words | \"the one sentence of the passage, copied verbatim, that carries the support\" (or - if NO)\n"
                       "SUPPORTS = the passage states the same thing. PARTLY = it supports part of the statement or a weaker version. NO = same topic only, or unrelated.")
             try:
-                ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt}],
+                ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                                                num_ctx=min(cfg.num_ctx, 8192), temperature=0.0))
             except Exception as e:  # noqa: BLE001
                 ans = ""
@@ -185,7 +185,7 @@ def key_points(db: Database, client, cfg: AIConfig, paper_id: int, report: Repor
     )
     sys = ("You extract structured reading notes from a research paper. Use only the paper text. Output JSON only."
            + i18n.ai_instruction(getattr(cfg, "language", "en")))
-    ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": sys}, {"role": "user", "content": prompt}],
+    ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": sys}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                                    num_ctx=min(cfg.num_ctx, 16384), temperature=0.0))
     m = re.search(r"\{.*\}", ans, re.S)
     if not m:
@@ -237,7 +237,7 @@ def gaps(db: Database, client, cfg: AIConfig, paper_ids: list[int], report: Repo
                   "make about their own study. One per line, in this form:\n- L | statement in one sentence | p. N\n- F | statement in one sentence | p. N\n"
                   "(L = limitation, F = future work / open question). At most 6 lines. If the passages contain none, output NONE.\n\n" + body)
         try:
-            ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt}],
+            ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                                            num_ctx=min(cfg.num_ctx, 8192), temperature=0.0))
         except Exception:  # noqa: BLE001
             continue
@@ -255,7 +255,7 @@ def gaps(db: Database, client, cfg: AIConfig, paper_ids: list[int], report: Repo
               "Every statement number appears in exactly one theme.\n\n" + listing)
     themes: list[tuple[str, list[int]]] = []
     try:
-        ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt}],
+        ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                                        num_ctx=min(cfg.num_ctx, 12288), temperature=0.0))
         for line in ans.splitlines():
             m = re.match(r"^\W*THEME:\s*(.+?)\s*\|\s*([\d,\s]+)$", line.strip(), re.I)
@@ -307,7 +307,7 @@ def claim_map(db: Database, client, cfg: AIConfig, claim: str, paper_ids: list[i
                       "WHY: one sentence\nQUOTE: \"the decisive sentence, copied verbatim from that passage\"\n"
                       "QUALIFIES = supports it only under conditions, or reports mixed evidence. NOT ADDRESSED = same topic only, or unrelated.\n\n" + body)
             try:
-                ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt}],
+                ans = _strip_think(client.chat(cfg.gen_model, [{"role": "system", "content": _sys(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                                                num_ctx=min(cfg.num_ctx, 8192), temperature=0.0))
             except Exception:  # noqa: BLE001
                 ans = ""

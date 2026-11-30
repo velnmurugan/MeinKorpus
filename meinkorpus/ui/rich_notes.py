@@ -655,7 +655,7 @@ class RichNotes(QWidget):
         tpl.setPopupMode(QToolButton.InstantPopup)
         tpm = QMenu(tpl)
         for name, md in TEMPLATES.items():
-            tpm.addAction(QAction(name, tpm, triggered=lambda _=False, t=md: self.edit.insert_markdown_at_end(t)))
+            tpm.addAction(QAction(name, tpm, triggered=lambda _=False, t=md: self.edit.insert_markdown_at_end(__import__('meinkorpus.core.i18n', fromlist=['tr_markdown']).tr_markdown(t))))
         tpl.setMenu(tpm)
         tb.addWidget(tpl)
         act("Preview", self._preview, "Ctrl+P", "Show rendered Markdown with resolved citations in a window")

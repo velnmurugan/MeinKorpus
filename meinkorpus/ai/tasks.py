@@ -122,18 +122,20 @@ def structured_summary(db: Database, client: OllamaClient, cfg: AIConfig, paper:
     sel = _full_text_budget(pages, cfg.num_ctx)
     body = "\n\n".join(f"=== PAGE {i + 1} ===\n{t}" for i, t in sel)
     truncated = len(sel) < len(pages)
-    facets = "\n".join(f"## {label}" for _k, (label, _c, _f) in FACETS.items())
+    from meinkorpus.core import i18n
+    de = getattr(cfg, "language", "en") == "de"
+    facets = "\n".join(f"## {i18n.DE.get(label, label) if de else label}" for _k, (label, _c, _f) in FACETS.items())
     prompt = (
         f"Paper: {paper.title} ({paper.authors}, {paper.year or 'n.d.'}).\n"
         f"Read the paper text below and write a structured summary with exactly these five sections:\n{facets}\n\n"
         "Rules: 2–5 bullet points per section; each bullet ends with its page citation in the form [p. N]; "
         "quote numbers exactly as in the text and include the effect sizes and agreement statistics the paper reports; "
-        "for 'Relevant to me / quote' copy 2–3 sentences VERBATIM from the text in quotation marks — do not assemble or paraphrase, "
+        "for the last section copy 2–3 sentences VERBATIM from the text in quotation marks — do not assemble or paraphrase, "
         "and cite the page the sentence is on. "
         + ("NOTE: only the first pages fit; say so in one line at the end.\n" if truncated else "")
         + f"\n{body}"
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                        num_ctx=cfg.num_ctx, temperature=cfg.temperature, on_token=on_token)
     ev = [Chunk(0, paper.id, i, t) for i, t in sel]
     return Result(text, ev, task="summary", scope=paper.title)
@@ -177,7 +179,7 @@ def ask(db: Database, client: OllamaClient, cfg: AIConfig, question: str, paper_
         + "A partial answer with citations is always better than this escape sentence.\n\n"
         + f"QUESTION: {question}" + (f"\n(standalone form: {rewritten})" if rewritten else "")
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                        num_ctx=min(cfg.num_ctx, 8192), temperature=cfg.temperature, on_token=on_token)
     return Result(text, chunks, task="ask", scope=question, rewritten=rewritten, sentences=_check(db, client, cfg, text, chunks))
 
@@ -201,7 +203,7 @@ def claim_check(db: Database, client: OllamaClient, cfg: AIConfig, claim: str, p
         "### @bibkey — VERDICT\nWarrant: one or two sentences explaining why, each ending with [@bibkey, p. N].\n\n"
         + _passages(chunks, db, True)
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                        num_ctx=min(cfg.num_ctx, 12288), temperature=0.1, on_token=on_token)
     return Result(text, chunks, task="claim", scope=claim)
 
@@ -220,7 +222,7 @@ def suggest_questions(db: Database, client: OllamaClient, cfg: AIConfig, paper: 
         "(research question, method, key result with numbers, limitation, implication). Format strictly:\n"
         "Q: <question>\nA: <short answer> [p. N]\n\n" + body
     )
-    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt}],
+    text = client.chat(cfg.gen_model, [{"role": "system", "content": _system(cfg)}, {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}],
                        num_ctx=cfg.num_ctx, temperature=0.3, on_token=on_token)
     return Result(text, [Chunk(0, paper.id, i, t) for i, t in sel], task="questions", scope=paper.title)
 
@@ -249,7 +251,7 @@ def screen(db: Database, client: OllamaClient, cfg: AIConfig, paper: Paper, ques
         "Be conservative: when the abstract does not show that a criterion is violated, answer unsure, not exclude."
     )
     text = client.chat(cfg.gen_model, [{"role": "system", "content": "You screen records for a systematic review. Output only the two lines asked for."},
-                                        {"role": "user", "content": prompt}], num_ctx=4096, temperature=0.0, on_token=on_token)
+                                        {"role": "user", "content": prompt + __import__("meinkorpus.core.i18n", fromlist=["ai_reminder"]).ai_reminder(getattr(cfg, "language", "en"))}], num_ctx=4096, temperature=0.0, on_token=on_token)
     return Result(text, [], task="screen", scope=paper.title[:60])
 
 

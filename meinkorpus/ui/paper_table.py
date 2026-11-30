@@ -5,6 +5,7 @@ from PySide6.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QSortFil
 from PySide6.QtGui import QAction, QColor, QDrag, QFont
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
 
+from meinkorpus.core.i18n import tr
 from meinkorpus.core.db import FACETS, PRIORITY_LABELS, STATUS_LABELS, Database, Paper
 from meinkorpus.ui.widgets import TagChipDelegate
 
@@ -69,10 +70,9 @@ class PaperModel(QAbstractTableModel):
             if c == C_VENUE:
                 return p.venue
             if c == C_STATUS:
-                from meinkorpus.core.i18n import tr
                 return tr(STATUS_LABELS[p.status])
             if c == C_PRIO:
-                return PRIORITY_LABELS.get(p.priority, "")
+                return tr(PRIORITY_LABELS.get(p.priority, ""))
             if c == C_RATING:
                 return "★" * p.rating
             if c == C_DEPTH:
