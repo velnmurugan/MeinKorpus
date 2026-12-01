@@ -1,24 +1,48 @@
 @echo off
 rem ============================================================================
 rem  MeinKorpus launcher for Windows.
-rem  First run: creates a Python venv, installs the Python packages, and installs
-rem  Ollama (local AI runtime) if it is missing. Internet is needed only for these
+rem  First run: installs Python if it is missing, creates a Python venv, installs the
+rem  Python packages, and installs Ollama (local AI runtime) if it is missing. Internet is needed only for these
 rem  one-time installs and for downloading AI models from inside the app.
 rem  The app itself never connects to the internet.
 rem ============================================================================
 setlocal
 cd /d "%~dp0"
 
-where python >nul 2>nul || (
-    echo Python 3.10+ is required. Install it from https://www.python.org/downloads/ and tick "Add python to PATH".
-    pause & exit /b 1
-)
+rem ---- Python 3.10+: use what is installed, otherwise install it (winget), no manual step needed
+set "PY="
+set "PYCHK=import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"
+python -c "%PYCHK%" >nul 2>nul && set "PY=python"
+if not defined PY py -3 -c "%PYCHK%" >nul 2>nul && set "PY=py -3"
+if not defined PY call :find_python
+if defined PY goto have_python
 
-if not exist .venv (
-    echo [1/3] Creating Python environment...
-    python -m venv .venv || (echo Could not create venv & pause & exit /b 1)
-    .venv\Scripts\python -m pip install --upgrade pip >nul
+echo [0/3] Python was not found. Installing Python 3.12 for this user (one time, needs internet)...
+where winget >nul 2>nul || goto no_winget
+winget install --id Python.Python.3.12 -e --scope user --silent --accept-package-agreements --accept-source-agreements
+call :find_python
+if defined PY goto have_python
+echo Python was installed but could not be found yet. Close this window and start run.bat again.
+pause & exit /b 1
+
+:no_winget
+echo Python 3.10 or newer is required and could not be installed automatically (winget is missing).
+echo Install it from https://www.python.org/downloads/ (tick "Add python to PATH"), then start run.bat again.
+pause & exit /b 1
+
+:find_python
+for %%V in (313 312 311 310) do (
+    if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PY="%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe""
+    if not defined PY if exist "%ProgramFiles%\Python%%V\python.exe" set "PY="%ProgramFiles%\Python%%V\python.exe""
 )
+exit /b 0
+
+:have_python
+if exist .venv\Scripts\python.exe goto have_venv
+echo [1/3] Creating Python environment...
+%PY% -m venv .venv || (echo Could not create the Python environment & pause & exit /b 1)
+.venv\Scripts\python -m pip install --upgrade pip >nul
+:have_venv
 echo [2/3] Checking Python packages (PySide6, pypdf, openpyxl, numpy)...
 .venv\Scripts\pip install -q -e . || (echo pip install failed & pause & exit /b 1)
 
