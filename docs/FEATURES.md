@@ -8,6 +8,22 @@ full-text search, and BibTeX export.
 networking code is the Ollama client, hard-wired to 127.0.0.1/localhost). Everything is stored in one folder
 you own. The optional AI features run a local model on your own GPU through Ollama.
 
+## New in v0.13 — the local model in more places
+
+| Where | What |
+|---|---|
+| Reader: select text → right-click (or the ✨ Explain button) | ✨ Explain, say it in plain language, translate to German / English. The result can be copied, stored as the comment of a new highlight, or inserted into the notes. |
+| Search bar: ✨ button, or Tools → ✨ Search by meaning (Ctrl+Shift+M) | Describe what you look for in your own words (English or German). Ranks papers by title + abstract and lists matching passages. "Index all papers" makes passages of every PDF searchable (one time). |
+| Collection → Evidence: ✨ Draft paragraph from selected evidence | Select 2–12 entries; the model writes one paragraph that uses only these quotes, each statement with `[@key, p. N]`. Citations outside the selection are removed. Appended to the synthesis as a marked draft. |
+| Details → Related: ✨ Find similar papers | Papers in the library that are close in content, independent of citations. |
+| Details → Info, next to the tags (✨), Tools → ✨ Suggest tags, and after an import | Proposes tags only from the tags that already exist; you confirm. |
+| Collection → Glossary and Tools → Concept glossary: ✨ Name the terms | Gives Concept highlights without a comment a term (1–4 words that occur in the passage). |
+| Review → Extraction: ✨ Fill empty cells | Fills the empty extraction cells of the included studies, each with its page. |
+| Tools → Compare two papers: ✨ What differs? | Research question, method, findings, agreements and differences, from abstracts, key points and your summaries. |
+| Tools → Weekly digest: ✨ Add a three-sentence summary | Three sentences on top of the digest. |
+
+All of it runs on the local model; values and texts it writes are marked ✨ until you have checked them.
+
 ## New in v0.12
 
 **✨ marks everything the local model produced or will produce** — buttons, the AI tab, answers, drafts and AI-filled fields. A value that starts with ✨ has not been checked by you yet; delete the symbol once you have.

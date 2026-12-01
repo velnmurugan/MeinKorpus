@@ -68,6 +68,7 @@ class PdfView(QAbstractScrollArea):
     text_requested = Signal(int, float, float)      # page, x, y -> caller asks for the text of a text box
     annot_clicked = Signal(int)                     # annot id
     zoom_changed = Signal(float)
+    context_requested = Signal(object)              # global position of a right-click on the page
 
     TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_NOTE, TOOL_TEXT = "select", "highlight", "note", "text"
     TEXT_BOX_W = 190.0          # width of a text box in PDF points
@@ -388,6 +389,9 @@ class PdfView(QAbstractScrollArea):
                     if x <= pt.x() <= x + w and y <= pt.y() <= y + h:
                         return a
         return None
+
+    def contextMenuEvent(self, e):
+        self.context_requested.emit(e.globalPos())
 
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:

@@ -439,9 +439,66 @@ class ReviewPane(QWidget):
         i.clicked.connect(self._import_matrix)
         row.addWidget(b)
         row.addWidget(i)
-        row.addStretch()
+        self.b_ai_ext = QPushButton("✨ Fill empty cells")
+        self.b_ai_ext.setToolTip("The local model reads each included study and fills the EMPTY extraction cells, each with its page. "
+                                 "Values start with ✨ until you have checked them.")
+        self.b_ai_ext.clicked.connect(self._ai_extract)
+        self.ext_status = QLabel("")
+        self.ext_status.setObjectName("muted")
+        row.addWidget(self.b_ai_ext)
+        row.addWidget(self.ext_status, 1)
         lay.addLayout(row)
         return w
+
+    def _ai_extract(self):
+        if not self.proj or not self.proj["fields"]:
+            self.ext_status.setText(tr("Define extraction fields first (Criteria & fields)."))
+            return
+        rs = [r for r in review.rows(self.db, self.proj["id"], "included")]
+        if not rs:
+            self.ext_status.setText(tr("(no included studies yet)"))
+            return
+        from meinkorpus.ui.job import JobRunner, ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        proj_id, fields = self.proj["id"], list(self.proj["fields"])
+        ids = [r["paper_id"] for r in rs]
+        if getattr(self, "_ext_runner", None) is None:
+            self._ext_runner = JobRunner(self.db, self)
+
+        def work(db, report, cancelled):
+            from meinkorpus.ai import assist
+            n = 0
+            for i, pid in enumerate(ids):
+                if cancelled():
+                    break
+                have = review.values(db, proj_id, "field")
+                todo = [f for f in fields if not (have.get((pid, f)) or "").strip()]
+                if not todo:
+                    continue
+                report(f"paper {i + 1}/{len(ids)}")
+                try:
+                    got = assist.fill_form(db, client, cfg, pid, todo)
+                except Exception:  # noqa: BLE001
+                    got = {}
+                for f, v in got.items():
+                    review.set_value(db, proj_id, pid, "field", f, v)
+                    n += 1
+            return n
+
+        def done(n):
+            self.b_ai_ext.setEnabled(True)
+            self.ext_status.setText(tr("✨ {} cell(s) filled — check them against the paper.").format(n))
+            if self.proj and self.proj["id"] == proj_id:
+                self._reload_extraction()
+
+        def failed(msg):
+            self.b_ai_ext.setEnabled(True)
+            self.ext_status.setText(tr("Failed: {}").format(msg))
+        if self._ext_runner.start(work, done, self.ext_status.setText, failed):
+            self.b_ai_ext.setEnabled(False)
+            self.ext_status.setText(tr("✨ working…"))
 
     def _reload_extraction(self):
         self._fill_grid(self.ext_table, "field", self.proj["fields"], review.rows(self.db, self.proj["id"], "included"))

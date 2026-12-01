@@ -484,8 +484,47 @@ class CompareDialog(QDialog):
                 t.setItem(r, c, it)
         t.resizeRowsToContents()
         split.addWidget(t)
-        split.setSizes([620, 260])
+        self.diff = QTextBrowser()
+        self.diff.setVisible(False)
+        split.addWidget(self.diff)
+        split.setSizes([560, 240, 160])
         lay.addWidget(split)
+        arow = QHBoxLayout()
+        self.b_diff = QPushButton("✨ What differs?")
+        self.b_diff.setToolTip("The local model compares research question, method and findings of the two papers from their abstracts, key points and your summaries")
+        self.b_diff.clicked.connect(lambda: self._ai_diff(a_id, b_id))
+        self.diff_status = QLabel("")
+        self.diff_status.setObjectName("muted")
+        arow.addWidget(self.b_diff)
+        arow.addWidget(self.diff_status, 1)
+        lay.addLayout(arow)
+        self._runner = JobRunner(db, self)
         hint = QLabel("Key points come from Details → Key points of each paper (fill them by hand or with ✨ Fill key points). Rows that differ are tinted.")
         hint.setObjectName("muted")
         lay.addWidget(hint)
+
+    def _ai_diff(self, a_id: int, b_id: int):
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+
+        def work(db, _report, _cancelled):
+            from meinkorpus.ai import assist
+            return assist.compare(db, client, cfg, a_id, b_id)
+
+        def done(md):
+            self.b_diff.setEnabled(True)
+            self.diff.setMarkdown(md or "")
+            self.diff.setVisible(bool((md or "").strip()))
+            self.diff_status.setText(tr(AI_NOTE))
+
+        def failed(msg):
+            self.b_diff.setEnabled(True)
+            self.diff_status.setText(tr("Failed: {}").format(msg))
+        if self._runner.start(work, done, None, failed):
+            self.b_diff.setEnabled(False)
+            self.diff_status.setText(tr("✨ working…"))
+
+    def closeEvent(self, e):
+        self._runner.abandon()
+        super().closeEvent(e)

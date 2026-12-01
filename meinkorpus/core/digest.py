@@ -143,7 +143,7 @@ _DEF = re.compile(
 
 
 def term_of(text: str, comment: str) -> str:
-    c = (comment or "").strip()
+    c = (comment or "").strip().lstrip("✨").strip()
     if c and len(c.split()) <= 4 and len(c) <= 40:
         return c.lower()
     m = _DEF.match(" ".join((text or "").split()))

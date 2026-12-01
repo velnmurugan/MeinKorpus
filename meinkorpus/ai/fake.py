@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 import numpy as np
@@ -49,6 +50,28 @@ class FakeClient:
             first = re.search(r"PASSAGE 1:\n(.+?)(?:\n\n|\Z)", prompt, re.S)
             sent = (first.group(1).split(". ")[0] if first else "").strip()
             text = f'1 | SUPPORTS | same statement | "{sent}"\n2 | NO | unrelated | -'
+        elif "Translate this passage from a research paper" in prompt:
+            text = "ÜBERSETZUNG: " + prompt.split("PASSAGE:\n", 1)[-1][:200]
+        elif "PASSAGE:\n" in prompt and ("Rewrite this passage in plain language" in prompt or "Explain what this passage says" in prompt):
+            text = "This passage says that " + prompt.split("PASSAGE:\n", 1)[-1].split("\n\nWICHTIG")[0][:120]
+        elif "Write ONE paragraph of 4–7 sentences" in prompt:
+            cites = re.findall(r"cite as (\[@[^\]]+\])", prompt)
+            text = " ".join(f"Source {i + 1} reports a finding {c}." for i, c in enumerate(cites[:3])) + " An invented source agrees [@nobody2020, p. 1]."
+        elif "EXISTING TAGS:" in prompt:
+            tags = json.loads(re.search(r"EXISTING TAGS: (\[.*?\])\n", prompt, re.S).group(1))
+            text = json.dumps({"tags": tags[:2] + ["invented-tag"]})
+        elif "give the term it defines or is mainly about" in prompt:
+            out = {}
+            for mm in re.finditer(r"^\[(\d+)\] (.+)$", prompt, re.M):
+                out[mm.group(1)] = " ".join(mm.group(2).split()[:2]).lower().strip(".,")
+            text = json.dumps(out)
+        elif "Extract these items from the paper text" in prompt:
+            names = re.findall(r"^- (.+)$", prompt.split("paper text below:")[1].split("Reply with")[0], re.M)
+            text = "{" + ", ".join('"%s": {"text": "Value from the paper.", "page": 1}' % n for n in names[:3]) + "}"
+        elif "PAPER A\n" in prompt and "PAPER B\n" in prompt:
+            text = "## Research question\n- A: not stated\n- B: not stated\n## Where they differ\n- A uses a benchmark, B a classroom study"
+        elif "READING LOG:" in prompt:
+            text = "I read two papers this week. I noted the main findings. Next I will compare the methods."
         elif "Fill this reading form" in prompt:
             names = re.findall(r"^- (.+)$", prompt.split("Fields:")[1].split("Reply with")[0], re.M)
             text = "{" + ", ".join('"%s": {"text": "Stated in the paper.", "page": 1}' % n for n in names[:3]) + "}"

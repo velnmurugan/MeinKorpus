@@ -98,8 +98,91 @@ class CollectionPane(QWidget):
         self.evidence.itemDoubleClicked.connect(self._insert_evidence)
         self.evidence.setContextMenuPolicy(Qt.CustomContextMenu)
         self.evidence.customContextMenuRequested.connect(self._evidence_menu)
+        self.evidence.setSelectionMode(QTreeWidget.ExtendedSelection)
         lay.addWidget(self.evidence, 1)
+        foot = QHBoxLayout()
+        self.b_draft = QPushButton("✨ Draft paragraph from selected evidence")
+        self.b_draft.setToolTip("Select 2–12 entries (Ctrl+click). The local model writes one paragraph that uses only these quotes, "
+                                "each statement with its [@key, p. N]. It is appended to the synthesis as a marked draft.")
+        self.b_draft.clicked.connect(self._ai_draft)
+        self.draft_status = QLabel("")
+        self.draft_status.setObjectName("muted")
+        self.draft_status.setWordWrap(True)
+        foot.addWidget(self.b_draft)
+        foot.addWidget(self.draft_status, 1)
+        lay.addLayout(foot)
         return w
+
+    def _job(self):
+        from meinkorpus.ui.job import JobRunner
+        if getattr(self, "_job_runner", None) is None:
+            self._job_runner = JobRunner(self.db, self)
+        return self._job_runner
+
+    def _ai_draft(self):
+        items = []
+        for it in self.evidence.selectedItems():
+            h = it.data(0, Qt.UserRole)
+            if h and (h.get("text") or "").strip():
+                items.append({"bibkey": h["bibkey"], "page": h["page"] + 1, "text": h["text"], "comment": h.get("comment") or "",
+                              "label": f"{(h.get('authors') or '').split(';')[0].split(',')[0]} ({h.get('year') or 'n.d.'})"})
+        if len(items) < 2:
+            self.draft_status.setText(tr("Select at least two evidence entries first (Ctrl+click)."))
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        topic = (self.db.list_info(self.list_id) or {}).get("name", "") if self.list_id is not None else ""
+        lid = self.list_id
+
+        def work(_db, _report, _cancelled):
+            from meinkorpus.ai import assist
+            return assist.draft_paragraph(client, cfg, items, topic), cfg.gen_model
+
+        def done(res):
+            (text, problems), model = res
+            self.b_draft.setEnabled(True)
+            if not text.strip() or self.list_id != lid:
+                self.draft_status.setText(tr("✨ no usable paragraph — try again with other evidence."))
+                return
+            import datetime as _dt
+            block = "\n" + tr("_✨ AI draft ({}) — verify every page citation before use._").format(f"{model}, {_dt.date.today().isoformat()}") + "\n\n" + text + "\n"
+            self.notes.edit.insert_at_cursor(block)
+            self.tabs.setCurrentIndex(0)
+            self.draft_status.setText(tr("✨ paragraph added to the synthesis.") + (" " + tr("{} citation(s) outside the selected evidence were removed.").format(len(problems)) if problems else ""))
+
+        def failed(msg):
+            self.b_draft.setEnabled(True)
+            self.draft_status.setText(tr("Failed: {}").format(msg))
+        if self._job().start(work, done, None, failed):
+            self.b_draft.setEnabled(False)
+            self.draft_status.setText(tr("✨ working…"))
+
+    def _ai_terms(self):
+        hl = [h for h in self.db.highlights_for_papers([p.id for p in self.papers]) if h.get("facet") == "concept"]
+        if not [h for h in hl if not (h.get("comment") or "").strip()]:
+            self.term_status.setText(tr("Every Concept highlight here already has a term."))
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+
+        def work(db, report, cancelled):
+            from meinkorpus.ai import assist
+            return assist.name_terms(db, client, cfg, hl, report, cancelled)
+
+        def done(n):
+            self.b_terms.setEnabled(True)
+            self.term_status.setText(tr("✨ {} term(s) named.").format(n))
+            self._fill_facet_trees()
+
+        def failed(msg):
+            self.b_terms.setEnabled(True)
+            self.term_status.setText(tr("Failed: {}").format(msg))
+        if self._job().start(work, done, self.term_status.setText, failed):
+            self.b_terms.setEnabled(False)
 
     def _build_claims(self) -> QWidget:
         w = QWidget()
@@ -163,6 +246,15 @@ class CollectionPane(QWidget):
         self.glossary.setWordWrap(True)
         self.glossary.itemDoubleClicked.connect(self._insert_evidence)
         lay.addWidget(self.glossary, 1)
+        foot = QHBoxLayout()
+        self.b_terms = QPushButton("✨ Name the terms without a name")
+        self.b_terms.setToolTip("The local model reads each Concept highlight that has no comment and writes the term (1–4 words from the passage) into its comment, marked ✨")
+        self.b_terms.clicked.connect(self._ai_terms)
+        self.term_status = QLabel("")
+        self.term_status.setObjectName("muted")
+        foot.addWidget(self.b_terms)
+        foot.addWidget(self.term_status, 1)
+        lay.addLayout(foot)
         return w
 
     def _build_questions(self) -> QWidget:

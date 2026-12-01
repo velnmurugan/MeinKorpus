@@ -89,6 +89,7 @@ class PdfViewer(QWidget):
         self.view.highlight_requested.connect(self._store_highlight)
         self.view.note_requested.connect(self._new_note)
         self.view.text_requested.connect(self._new_text_box)
+        self.view.context_requested.connect(self._ai_menu)
         self.view.annot_clicked.connect(self._select_in_list)
         self.view.selection_changed.connect(self._on_selection)
         self.view.zoom_changed.connect(self._on_zoom)
@@ -235,6 +236,10 @@ class PdfViewer(QWidget):
         self.a_hl_sel.setShortcut(QKeySequence("Ctrl+H"))
         self.a_hl_sel.setEnabled(False)
         tb.addAction(self.a_hl_sel)
+        self.a_ai_sel = QAction("✨ Explain", self, triggered=lambda: self._ai_menu(None))
+        self.a_ai_sel.setToolTip("Explain, simplify or translate the selected passage with the local model (or right-click the selection)")
+        self.a_ai_sel.setEnabled(False)
+        tb.addAction(self.a_ai_sel)
         tb.addSeparator()
 
         tb.addAction(QAction("◀ Prev", self, triggered=lambda: self.go_to(self.view.current_page() - 1), shortcut=QKeySequence("PgUp")))
@@ -390,6 +395,7 @@ class PdfViewer(QWidget):
         """Preview (compact): no annotation tools, no outline. Read mode: everything."""
         self.tb1.setVisible(not on)
         self.a_hl_sel.setVisible(not on)
+        self.a_ai_sel.setVisible(not on)
         self.a_outline.setVisible(not on)
         if on:
             self.a_select.trigger()
@@ -446,6 +452,52 @@ class PdfViewer(QWidget):
 
     def _on_selection(self, text: str) -> None:
         self.a_hl_sel.setEnabled(bool(text.strip()))
+        self.a_ai_sel.setEnabled(bool(text.strip()))
+
+    # ---------------------------------------------------------- ✨ on a selection
+    def _ai_menu(self, global_pos) -> None:
+        text = self.view.selected_text().strip()
+        m = QMenu(self)
+        if text:
+            m.addAction(QAction("Copy text", self, triggered=self.view.copy_selection))
+            m.addAction(QAction("Highlight selection", self, triggered=self._highlight_selection))
+            m.addSeparator()
+            from meinkorpus.core import i18n
+            modes = [("explain", "✨ Explain this passage"), ("simplify", "✨ Say it in plain language"),
+                     ("de", "✨ Translate to German"), ("en", "✨ Translate to English")]
+            if i18n.language() == "de":
+                modes = [modes[0], modes[1], modes[2]]
+            for mode, label in modes:
+                m.addAction(QAction(label, self, triggered=lambda _=False, mo=mode: self._ai_explain(mo)))
+        else:
+            a = QAction("Select text first (drag with the Select tool), then right-click for ✨ Explain / Translate", self)
+            a.setEnabled(False)
+            m.addAction(a)
+        from PySide6.QtGui import QCursor
+        m.exec(global_pos if global_pos is not None else QCursor.pos())
+
+    def _ai_explain(self, mode: str) -> None:
+        text = self.view.selected_text().strip()
+        if not text or not self.paper:
+            return
+        from meinkorpus.ui.assist_ui import ExplainPopup
+        page, rects = self.view._sel_page, self.view._selection_rects()
+        pop = ExplainPopup(self.db, text, mode, self.paper.title, self)
+        pop.save_comment.connect(lambda c, pg=page, t=text, r=rects: self._store_commented(pg, t, r, c))
+        pop.to_notes.connect(lambda t, pg=page: (self.focus_notes(), self.rich.edit.insert_quote_block("✨ " + " ".join(t.split()), self._cite_tag(pg))))
+        self._explain_pop = pop
+        from meinkorpus.core import i18n
+        i18n.translate_widget(pop)
+        pop.show()
+
+    def _store_commented(self, page: int, text: str, rects: list, comment: str) -> None:
+        if not self.paper:
+            return
+        self.db.add_highlight(self.paper.id, page, text.strip(), color=self.view.highlight_color, kind="highlight", rects=rects,
+                              facet=self.facet, comment=comment)
+        self._session_hl += 1
+        self.view._clear_selection()
+        self.reload_highlights()
 
     # ---------------------------------------------------------- annotations
     def _highlight_selection(self) -> None:

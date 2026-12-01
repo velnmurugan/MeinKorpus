@@ -126,7 +126,16 @@ class DetailPane(QWidget):
         form.addRow("Status", self.status)
         form.addRow("Priority", self.priority)
         form.addRow("Rating", self.rating)
-        form.addRow("Tags", self.tags)
+        tagbox = QWidget()
+        tl = QHBoxLayout(tagbox)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(self.tags, 1)
+        self.b_ai_tags = QToolButton()
+        self.b_ai_tags.setText("✨")
+        self.b_ai_tags.setToolTip("Let the local model suggest tags for this paper from the tags you already use")
+        self.b_ai_tags.clicked.connect(self._ai_tags)
+        tl.addWidget(self.b_ai_tags, 0, Qt.AlignTop)
+        form.addRow("Tags", tagbox)
         form.addRow("Abstract", self.abstract)
         cite_row = QHBoxLayout()
         self.style = QComboBox()
@@ -324,6 +333,83 @@ class DetailPane(QWidget):
         self._ai_old = None
         self.b_ai_undo.setEnabled(False)
 
+    def _ai_similar(self):
+        if not self.paper:
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        pid = self.paper.id
+
+        def work(db, report, _cancelled):
+            from meinkorpus.ai import assist
+            return pid, assist.similar(db, client, cfg, pid, 8, report)
+
+        def done(res):
+            self.b_similar.setEnabled(True)
+            rid, rows = res
+            if not self.paper or self.paper.id != rid:
+                return
+            self.similar.clear()
+            for other, score in rows:
+                o = self.db.get_paper(other)
+                if not o or score < 0.2:
+                    continue
+                it = QListWidgetItem(f"{score:.2f}   {o.first_author_last or '—'} ({o.year or 'n.d.'})  {o.title}")
+                it.setData(Qt.UserRole, other)
+                self.similar.addItem(it)
+            self.similar.setVisible(self.similar.count() > 0)
+            self.similar_status.setText(tr("✨ by content; double-click opens") if self.similar.count() else tr("✨ nothing similar found"))
+
+        def failed(msg):
+            self.b_similar.setEnabled(True)
+            self.similar_status.setText(tr("Failed: {}").format(msg))
+        if self._runner().start(work, done, self.similar_status.setText, failed):
+            self.b_similar.setEnabled(False)
+            self.similar_status.setText(tr("✨ working…"))
+
+    def _ai_tags(self):
+        if not self.paper:
+            return
+        if not self.db.all_tags():
+            QMessageBox.information(self, "✨ Tag suggestions", "There are no tags yet. Create a few tags first; suggestions are chosen from your own tags.")
+            return
+        from meinkorpus.ui.job import ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        self.flush()
+        pid = self.paper.id
+
+        def work(db, _report, _cancelled):
+            from meinkorpus.ai import assist
+            return pid, assist.suggest_tags(db, client, cfg, pid)
+
+        def done(res):
+            self.b_ai_tags.setEnabled(True)
+            rid, tags = res
+            if not self.paper or self.paper.id != rid:
+                return
+            m = QMenu(self)
+            if not tags:
+                a = m.addAction(tr("✨ No fitting tags found among your existing tags."))
+                a.setEnabled(False)
+            for t in tags:
+                m.addAction(QAction("✨ + " + t, self, triggered=lambda _=False, name=t: self._add_suggested_tag(name)))
+            m.exec(self.b_ai_tags.mapToGlobal(self.b_ai_tags.rect().bottomLeft()))
+        if self._runner().start(work, done, None, lambda msg: self.b_ai_tags.setEnabled(True)):
+            self.b_ai_tags.setEnabled(False)
+
+    def _add_suggested_tag(self, name: str):
+        if not self.paper:
+            return
+        p = self.db.get_paper(self.paper.id)
+        if name not in (p.tags or []):
+            self.db.set_tags(p.id, list(p.tags or []) + [name])
+        self.load(self.db.get_paper(p.id))
+        self.paper_saved.emit(p.id)
+
     def _ai_summary(self):
         if not self.paper or not self.paper.file_path:
             QMessageBox.information(self, "✨ Summary", "Select a paper that has a PDF.")
@@ -498,6 +584,20 @@ class DetailPane(QWidget):
         self.links.setContextMenuPolicy(Qt.CustomContextMenu)
         self.links.customContextMenuRequested.connect(self._link_menu)
         lay.addWidget(self.links)
+        srow = QHBoxLayout()
+        self.b_similar = QPushButton("✨ Find similar papers")
+        self.b_similar.setToolTip("Papers in your library that are close in content (title and abstract), whether or not they cite each other")
+        self.b_similar.clicked.connect(self._ai_similar)
+        self.similar_status = QLabel("")
+        self.similar_status.setObjectName("muted")
+        srow.addWidget(self.b_similar)
+        srow.addWidget(self.similar_status, 1)
+        lay.addLayout(srow)
+        self.similar = QListWidget()
+        self.similar.setMaximumHeight(190)
+        self.similar.setVisible(False)
+        self.similar.itemDoubleClicked.connect(lambda it: self.open_paper.emit(it.data(Qt.UserRole)))
+        lay.addWidget(self.similar)
         self.backlinks_label = QLabel("<b>Mentioned in</b> — where your own notes cite this paper (@key)")
         lay.addWidget(self.backlinks_label)
         self.backlinks = QListWidget()
@@ -751,6 +851,10 @@ class DetailPane(QWidget):
         self._loading = False
 
     def reload_links(self):
+        if hasattr(self, "similar"):
+            self.similar.clear()
+            self.similar.setVisible(False)
+            self.similar_status.setText("")
         self.links.clear()
         if not self.paper:
             return

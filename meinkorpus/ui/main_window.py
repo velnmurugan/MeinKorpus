@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QProgressDialog, QSpinBox, QSplitter, QInputDialog, QStackedWidget, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QProgressDialog, QPushButton, QSpinBox, QSplitter, QInputDialog, QStackedWidget, QStatusBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from meinkorpus.core.i18n import tr as _i18n_tr
@@ -71,6 +71,11 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         bar.addWidget(self.search, 1)
+        self.b_sem = QToolButton()
+        self.b_sem.setText("✨")
+        self.b_sem.setToolTip("Search by meaning with the local model: describe what you are looking for (uses the text in the search field)")
+        self.b_sem.clicked.connect(lambda: self._tool_search(self.search.text()))
+        bar.addWidget(self.b_sem)
         bar.addWidget(self.fulltext)
         bar.addWidget(QLabel("Year"))
         bar.addWidget(self.year_from)
@@ -244,6 +249,8 @@ class MainWindow(QMainWindow):
         self.a_picker = act("Citation picker (cite in any program)", self._show_picker, "Ctrl+Shift+C", tip="Always-on-top window: search, Enter copies/pastes the citation. Global hotkey Ctrl+Alt+C on Windows.")
         self.a_bibliography = act("Build bibliography for a document…", self._bibliography, tip="Replace [@key] markers in a .docx/.md/.tex with formatted citations and append the reference list")
         self.a_t_source = act("✨ Find a source / check my draft…", self._tool_source, "Ctrl+Shift+F", "Paste a sentence or paragraph: the local model finds passages in your library that support each sentence")
+        self.a_t_search = act("✨ Search by meaning…", lambda: self._tool_search(""), "Ctrl+Shift+M", "Find papers and passages by what they are about, not by exact words")
+        self.a_t_tags = act("✨ Suggest tags (selected papers)…", self._tool_tags, tip="The local model proposes tags from the ones you already use; you confirm them")
         self.a_t_keypoints = act("✨ Fill key points with AI (selected papers)…", self._tool_keypoints, tip="The local model fills the empty Key-points fields of the selected papers, each with its page")
         self.a_t_gaps = act("✨ Gap finder (limitations and future work)…", self._tool_gaps, tip="Limitations and future-work statements of a set of papers, grouped into themes")
         self.a_t_claim = act("✨ Claim map: who supports / contradicts…", self._tool_claim, tip="For a claim you type: which papers support, contradict or qualify it, with the decisive sentence")
@@ -309,7 +316,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        self._tools_actions = (self.a_t_source, self.a_t_claim, self.a_t_gaps, self.a_t_keypoints, None, self.a_t_glossary, self.a_t_digest, self.a_t_compare)
+        self._tools_actions = (self.a_t_source, self.a_t_search, self.a_t_claim, self.a_t_gaps, self.a_t_keypoints, self.a_t_tags, None, self.a_t_glossary, self.a_t_digest, self.a_t_compare)
         for a in (self.a_import, self.a_import_dir, self.a_import_refs, self.a_match, self.a_new_ref, None, self.a_new_list, self.a_new_smart):
             f.addSeparator() if a is None else f.addAction(a)
         f.addSeparator()
@@ -400,6 +407,7 @@ class MainWindow(QMainWindow):
         dlg = self._progress("Importing…", len(files))
         added = skipped = failed = 0
         last_id = None
+        new_ids: list[int] = []
         for i, f in enumerate(files):
             if dlg.wasCanceled():
                 break
@@ -414,6 +422,7 @@ class MainWindow(QMainWindow):
             else:
                 added += 1
                 last_id = r.paper_id
+                new_ids.append(r.paper_id)
                 if kind == "list":
                     self.db.add_to_list(value, r.paper_id)
         dlg.setValue(len(files))
@@ -424,6 +433,10 @@ class MainWindow(QMainWindow):
                 pass
         self._refresh_all(keep_id=last_id)
         self._status(f"Imported {added}, skipped {skipped} duplicate(s), {failed} failed.")
+        if added and self.db.get_setting("ai_enabled", "0") == "1" and self.db.all_tags() and new_ids:
+            if QMessageBox.question(self, "✨ Tag suggestions", f"Let the local model suggest tags for the {len(new_ids)} imported paper(s)? "
+                                                               "It proposes only tags you already use; you confirm them.") == QMessageBox.Yes:
+                self._tool_tags(new_ids)
 
     def import_references(self):
         fn, _ = QFileDialog.getOpenFileName(self, "Import references", str(Path.home()),
@@ -955,6 +968,63 @@ class MainWindow(QMainWindow):
         dlg.show()
         dlg.raise_()
 
+    def _tool_search(self, query: str = ""):
+        from meinkorpus.ui.assist_ui import SearchDialog
+        d = SearchDialog(self.db, query or "", self)
+        d.open_paper.connect(self._jump_to)
+        self._keep(d)
+
+    def _tool_tags(self, ids=None):
+        if not isinstance(ids, list):
+            ids = [p.id for p in (self.table.selected_papers() or ([self.table.current_paper()] if self.table.current_paper() else [])) if p]
+        if not ids:
+            QMessageBox.information(self, "✨ Tag suggestions", "Select one or more papers first.")
+            return
+        if not self.db.all_tags():
+            QMessageBox.information(self, "✨ Tag suggestions", "There are no tags yet. Create a few tags first; suggestions are chosen from your own tags.")
+            return
+        from meinkorpus.ui.job import JobRunner, ai_client
+        client, cfg = ai_client(self.db, self)
+        if client is None:
+            return
+        dlg = QProgressDialog("✨ Reading…", "Stop", 0, 0, self)
+        dlg.setWindowTitle("✨ Tag suggestions")
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        runner = JobRunner(self.db, self)
+        self._tag_runner = runner
+
+        def work(db, report, cancelled):
+            from meinkorpus.ai import assist
+            out = {}
+            for i, pid in enumerate(ids):
+                if cancelled():
+                    break
+                report(f"paper {i + 1}/{len(ids)}")
+                try:
+                    tags = assist.suggest_tags(db, client, cfg, pid)
+                except Exception:  # noqa: BLE001
+                    tags = []
+                if tags:
+                    out[pid] = tags
+            return out
+
+        def done(sugg):
+            dlg.close()
+            if not sugg:
+                self._status("✨ No fitting tags found among your existing tags.")
+                return
+            from meinkorpus.ui.assist_ui import TagSuggestDialog
+            d = TagSuggestDialog(self.db, sugg, self)
+            if d.exec() == TagSuggestDialog.Accepted:
+                n = d.apply()
+                self._refresh_all(keep_id=ids[0])
+                self._status(f"✨ {n} tag(s) added.")
+        dlg.canceled.connect(runner.cancel)
+        runner.start(work, done, dlg.setLabelText, lambda msg: (dlg.close(), QMessageBox.warning(self, "✨ Tag suggestions", msg)))
+        dlg.show()
+
     def _tool_source(self):
         from meinkorpus.ui.tools import FindSourceDialog
         self._keep(FindSourceDialog(self.db, self.collection.list_id if self.sidebar.current_selection()[0] == "list" else None, self))
@@ -1029,6 +1099,21 @@ class MainWindow(QMainWindow):
                          "To name a term, write it (1–4 words) into the comment of the highlight.", self, ai=False)
         d.default_name = "glossary.md"
         d.show_md(md)
+        if loose:
+            b = QPushButton("✨ Name the terms without a name")
+            b.setToolTip("The local model reads each Concept highlight that has no comment and writes the term (1–4 words from the passage) into its comment, marked ✨")
+
+            def run():
+                def work(db, client, cfg, rep, canc):
+                    from meinkorpus.ai import assist
+                    hl = [dict(r) for r in db.conn.execute("SELECT * FROM highlights WHERE facet = 'concept'")]
+                    return assist.name_terms(db, client, cfg, hl, rep, canc)
+                d._done = lambda n: (d.show_md(digest.glossary(self.db)[0]), d.progress.setText(_i18n_tr("✨ {} term(s) named.").format(n)))
+                d._begin(work)
+            b.clicked.connect(run)
+            d.top.addWidget(b)
+            d.top.addWidget(d.b_stop)
+            d.top.addStretch()
         self._keep(d)
 
     def _tool_digest(self):
@@ -1043,6 +1128,28 @@ class MainWindow(QMainWindow):
                          "save it as Word or Markdown for your supervisor meeting.", self, ai=False)
         d.default_name = "reading_digest.md"
         d.show_md(digest.weekly(self.db, days))
+        b = QPushButton("✨ Add a three-sentence summary")
+        b.setToolTip("The local model writes three sentences on top of the digest: what you read, what you found, what is open")
+
+        def run():
+            base = d.md
+
+            def work(db, client, cfg, rep, canc):
+                from meinkorpus.ai import assist
+                return assist.digest_summary(client, cfg, base)
+
+            def done(text):
+                if (text or "").strip():
+                    head, _, rest = base.partition("\n")
+                    d.show_md(f"{head}\n\n> ✨ {' '.join(text.split())}\n{rest}")
+                    b.setEnabled(False)
+                d.progress.setText(_i18n_tr("✨ done."))
+            d._done = done
+            d._begin(work)
+        b.clicked.connect(run)
+        d.top.addWidget(b)
+        d.top.addWidget(d.b_stop)
+        d.top.addStretch()
         self._keep(d)
 
     def _tool_compare(self):
